@@ -269,9 +269,17 @@ module.exports = plugin.defineWindow((ctx) => {
 					continue;
 				}
 				switched = true;
-			} else if (switched && parent && typeof parent.providerId === "string" && typeof parent.modelId === "string") {
+			} else if (switched) {
 				// An earlier candidate took the /model call but its prompt failed: put the parent's model back.
-				await request("POST", `/api/session/${enc(forkId)}/model`, { model: { id: parent.modelId, providerID: parent.providerId } });
+				if (!parent || !parent.providerId || !parent.modelId) {
+					log("review stopped: original session model unavailable");
+					return undefined;
+				}
+				const [, restoreErr] = await request("POST", `/api/session/${enc(forkId)}/model`, { model: { id: parent.modelId, providerID: parent.providerId } });
+				if (restoreErr) {
+					log("review stopped: could not restore original session model");
+					return undefined;
+				}
 			}
 			const [, promptErr] = await request("POST", `/api/session/${enc(forkId)}/prompt`, { text });
 			if (!promptErr) return candidate;

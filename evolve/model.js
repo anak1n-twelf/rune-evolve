@@ -76,7 +76,7 @@ M.DEFAULT_PREFS = {
 	rejectedGuard: true,
 	lossWarnings: true,
 	maintenance: true,
-	// The model the reviewer fork runs on and three fallbacks, each null (not set) or { providerId, modelId }. The fork
+	// The model the reviewer fork runs on and two fallbacks, each null (not set) or { providerId, modelId }. The fork
 	// otherwise runs on the parent session's model, which may be a paid plan the user does not want spent on reviews.
 	reviewModel: null,
 	fallback1: null,

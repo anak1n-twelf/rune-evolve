@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 — 2026-12-13
+
+- Stop a review if the original session model is unknown or cannot be restored after a failed attempt.
+  This prevents a retry from going to the previous provider by mistake.
+- Explain in English and Spanish which providers may receive the conversation and when a review may incur charges.
+- Cover both failed restoration and missing model information in the offline tests.
+
 ## 0.2.0 — 2026-12-13
 
 - Ask by default. Filter synthetic user text and require ordered tool evidence for solved failures.

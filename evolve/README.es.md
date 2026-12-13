@@ -6,6 +6,9 @@ Un bucle de automejora para agentes de OpenCode Rune, al estilo de Hermes Agent:
 procedimentales que el agente propone a partir de su propia experiencia. Las instalaciones nuevas preguntan antes de
 guardar. Las preferencias de aprobación explícitas que ya existían se conservan.
 
+> **Antes de revisar una sesión**
+> El proveedor del revisor recibe la conversación completa. Si fallan los modelos elegidos, Evolve puede probar modelos gratuitos de otros proveedores y finalmente el de tu sesión, que puede generar cargos. Elige **Modelo de la sesión** para usar solo ese modelo. La revisión automática está desactivada por defecto. [Privacidad](PRIVACY.md)
+
 ## Cómo funciona
 
 1. Ejecuta **Evolve: revisar sesión actual** desde la paleta de comandos (o activa la revisión automática en
@@ -61,7 +64,7 @@ restablecimiento de valores por defecto que conserva todo lo aprendido.
 plan de pago como OpenCode Go. Ajustes › Evolve › **Modelo de análisis** elige el modelo en el que corre (los
 gratuitos salen primero), con **Reserva 1–2** detrás. Si un modelo elegido desaparece del catálogo o el servidor lo
 rechaza, Evolve prueba el siguiente, luego cualquier modelo gratuito del catálogo y, solo como último recurso, el
-modelo de la propia sesión, así que una revisión nunca se omite; el popover indica cuando la revisión recurrió a una
+modelo de la propia sesión. El panel indica cuando la revisión recurrió a una
 alternativa o corrió en el modelo de la sesión. Elegir **Modelo de la sesión** lo usa a propósito. Las revisiones
 automáticas también llevan freno: tras la primera revisión automática de una sesión, la siguiente necesita al menos
 50 llamadas de herramienta más. Las revisiones manuales siempre se ejecutan.

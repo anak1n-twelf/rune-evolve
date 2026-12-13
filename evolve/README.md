@@ -5,6 +5,9 @@ English · [Español](README.es.md)
 A self-improvement loop for OpenCode Rune agents, in the style of Hermes Agent: persistent memory and procedural
 skills that the agent proposes from its own experience. New installations ask before saving. Existing explicit approval preferences are preserved.
 
+> **Before reviewing a session**
+> The review provider receives the full conversation. If your chosen models fail, Evolve can try free models from other providers and finally your session model, which may incur charges. Choose **Session model** to stay with that model. Automatic reviews are off by default. [Privacy details](PRIVACY.md)
+
 ## How it works
 
 1. Run **Evolve: review current session** from the command palette (or turn on automatic review in
@@ -52,8 +55,7 @@ before a skill counts as unused (14/30/60/90, default 30); and a reset to defaul
 **What a review costs.** The reviewer fork would otherwise run on the session's own model, which may be a paid plan
 such as OpenCode Go. Settings › Evolve › **Analysis model** picks the model it runs on (free models are listed first),
 with **Fallback 1–2** behind it. If a chosen model disappears from the catalog or the server refuses it, Evolve tries
-the next one, then any free model in the catalog, and only as a last resort the session's own model, so a review is
-never skipped; the popover notes when the review fell back or ran on the session's model. Choosing **Session model**
+the next one, then any free model in the catalog, and only as a last resort the session's own model. The popover notes when the review fell back or ran on the session's model. Choosing **Session model**
 uses it on purpose. Automatic reviews are braked too: after a session's first automatic review, the next one needs at
 least 50 more tool calls. Manual reviews always run.
 

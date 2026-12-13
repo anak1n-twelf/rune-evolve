@@ -1,6 +1,6 @@
 id = "evolve"
 name = "Evolve"
-version = "0.2.0"
+version = "0.2.1"
 # 1.13: session.header slots, AddPopover, AddCommand, AddSettingsPage and Process load there; optional services
 # (App, Console) are probed at runtime.
 contract = "1.13"

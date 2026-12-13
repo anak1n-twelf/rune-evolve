@@ -251,3 +251,33 @@ test("maintenance off hides its section and the stale warning; loss warnings off
 	assert.equal(Object.keys(after.skills).length, 1);
 	assert.equal(after.queue.length, model.QUEUE_LIMIT);
 });
+
+test("a failed model restore never retries the prompt on the previous provider", async () => {
+	for (const parent of [{}, { providerId: "original", modelId: "parent" }]) {
+		let prompts = 0, restores = 0;
+		const win = loadWindow({}, {
+			Sessions: { Get: () => parent, Routed: () => ({ id: "s" }) },
+			Models: { List: () => [{ providerId: "zen", modelId: "free-a", free: true }], Changed: { Connect() {} } },
+			Server: {
+				OnEvent: () => ({ Connect() {} }), EncodeUri: encodeURIComponent,
+				async RequestAsync(method, path, body) {
+					if (path.endsWith("/model") && body.model.id === "parent") {
+						restores++;
+						return { ok: false, status: 400, text: "unavailable" };
+					}
+					if (path.endsWith("/prompt")) {
+						prompts++;
+						return { ok: false, status: 429, text: "quota" };
+					}
+					if (path.endsWith("/fork")) return { ok: true, json: { id: "fork-1" } };
+					if (path.includes("limit=100&")) return { ok: true, json: [{ type: "user", text: "Import this table" }] };
+					if (path.includes("limit=1&")) return { ok: true, json: [{ id: "1" }] };
+					return { ok: true, json: {} };
+				},
+			},
+		});
+		await win.run();
+		assert.equal(prompts, 1);
+		assert.equal(restores, parent.modelId ? 1 : 0);
+	}
+});
