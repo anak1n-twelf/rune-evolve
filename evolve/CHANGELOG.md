@@ -1,0 +1,89 @@
+# Changelog
+
+## 0.2.0 — 2026-12-13
+
+- Ask by default. Filter synthetic user text and require ordered tool evidence for solved failures.
+- Show full proposals and observed results. Report progress for recurring patterns.
+- Require actual skill use before proposing a patch. Check file contents before changing managed skills.
+- Keep conflicting skills pending and limit Undo to the current revision.
+- Add offline regression tests for review decisions, localization and file operations.
+- A refused AGENTS.md write (file changed meanwhile) no longer replaces the backup; a UTF-8 byte-order mark is kept.
+- The reviewer's JSON may contain a skill body with its own code block; top-level text of a user message with only
+  file parts counts as the user's.
+- Secret words match whole words only ("tokenizer", "secretary" pass); npm, Hugging Face, webhook, SendGrid, PyPI and
+  bare 40-character keys are caught.
+- A memory repeating a saved lesson (or the reverse) is already known; a lesson dropped for its topic is reported;
+  invalid items no longer use up the memory and lesson caps.
+- Skill sections need two real words, may start on the heading line and ignore headings inside code; skill ids are
+  capped at 64 characters in the model and the writer alike.
+- The header chip shows "reviewing" only for its own session and no "0"; a review cancelled by a server switch shows
+  no error, and its reviewer fork is stopped and archived when that server is active again.
+- Nothing is lost silently: the popover warns when memories do not fit the AGENTS.md blocks or the queue is full,
+  Settings › Where memories live counts what is left out per scope, a full queue logs and notes the proposals it
+  drops, and the reviewer sees the newest 32 known items and skills with a note of how many are not shown.
+- An unreadable Store is copied to `evolve.corrupt-backup` (never over an older copy) before Evolve starts empty,
+  with a notice; if the copy fails, the old value is not replaced.
+- Skill maintenance shows `corrections`: correction patches applied to the skill (kept by Undo, as a history count).
+- A rule the user restates (a real quote of a standing rule) reinforces the stored memory instead of being dropped:
+  it is saved at once in every approval mode, its date refreshes so it stays in the AGENTS.md block, `reinforced`
+  counts the repeats, and Undo restores both. Lessons are still never proposed again.
+- Discarding a proposal or undoing a new memory or lesson is remembered for 30 days (at most 50 items; kind, topic,
+  text or skill pattern and description, destination and a count, never quotes or skill bodies). The reviewer is
+  told not to propose those again, and its answer is checked: a rejected memory or lesson is dropped in its
+  destination, a new skill once its pattern was rejected twice. Reinforcements are not blocked, and undoing one is
+  not a rejection. Settings › Evolve › Rejected recently shows the count and forgets the list.
+
+- The reviewer no longer runs on the session's (possibly paid) model by default: Settings › Evolve › Analysis model
+  and Fallback 1–2 choose it. A model missing from the catalog or refused by the server is skipped for the next,
+  then any free model, and the session's own model only as a last resort, so a review is never skipped; the popover
+  notes a fallback. A refused prompt is retried on the next model of the same fork.
+- After a session's first automatic review, the next automatic one needs at least 50 more tool calls (manual reviews
+  are not braked); the count per session survives reloads.
+- Scope: "global" is only what holds in an unrelated repository too; paths, ports, commands, scripts, APIs and
+  conventions of the repository are "project" even when learned on this machine. A "project" item with no project
+  root is dropped instead of being saved globally.
+- The reviewer sees known memories whole (up to 300 characters; lessons with their fix), so a restated long rule can
+  be reinforced.
+- Approving a queued proposal applies the current settings first: kinds turned off since it was queued are not saved.
+- A review dates the last use of the Evolve skills the session loaded (the use count is unchanged). Unused helpers
+  were removed from `model.js`.
+- Settings › Evolve opens with a grid of feature switches (four to a row): automatic review, memories, lessons,
+  skills, memories by project, reinforcement, the rejected-recently guard, loss warnings and skill maintenance. The
+  five new ones start on; turning a feature off stops its proposals, warnings or panel and deletes nothing.
+- Settings › Evolve opens on the official host: section descriptions are drawn as a line above the card, since
+  `ui.settingsList` refuses a `description` prop (the page failed to render before).
+- The feature grid shows titles only, with each description as a hover tooltip; two fallback models instead of three.
+
+## 0.1.0
+
+- Palette command "Evolve: review current session": forks the routed session into a silent, archived reviewer that
+  answers one JSON block (memories with user evidence, one evo-* skill to create or patch, or none).
+- Validation in `model.js`: secrets, topic and skill id formats, explicit trigger, Procedure/Pitfalls/Verification
+  sections, size caps, patch only for existing evo-* skills, evidence quoted from the user's own messages.
+- Pending proposals in the Store; a graduation-cap chip in the session header opens the approval popover.
+- On approval: `<config>/skills/<id>/SKILL.md` (never overwriting a skill Evolve did not create) and a managed
+  `<!-- evolve:memory -->` block in the global AGENTS.md (2200 chars, backup, refuses if the file changed meanwhile).
+- Lessons from solved errors (quoted from tool results) as "Pitfall" lines; a new skill needs its pattern in two
+  sessions; skill usage tracking and Settings › Skill maintenance (disable / keep / enable, never delete).
+- Approval modes (ask / memories automatic / all automatic, default memories automatic), a "Learned" list in the
+  popover with Undo, and a guarded skill removal for undoing a created skill.
+- Hermes-style review rules: memories only from a standing rule the user stated, nothing already known, no one-off
+  skill names; the popover shows one proposal at a time with details folded.
+- Memories by project: each lesson and memory has a scope; project ones go into a managed block of the project
+  root's AGENTS.md (nearest `.git` folder up; never home, a drive root, the config folder or a remote server; never a
+  new AGENTS.md beside a CLAUDE.md/CONTEXT.md; no backup file in the repository). The popover tag switches the scope
+  before approval; Settings lists the memories per project; Undo restores the right file.
+- Settings › Evolve exposes every tunable value: review threshold, learn from errors, memories by project, memory
+  block size, propose skills, sessions before a new skill, unused-skill days, and a reset to defaults. Unknown or
+  missing values in the Store fall back to the defaults; turned-off kinds are left out of the reviewer prompt and
+  dropped from its answer.
+- Phase 1: optional automatic review after 15 tool calls when a session goes idle; reviewer timeout of 180 s.
+- Review hardening (2026-12-09): the reviewer's reply is anchored to messages newer than its prompt (a fork carries
+  the parent's idle markers and answers); a failed reviewer turn is reported as failed; the review stops if the
+  switch to the read-only `plan` agent fails; inherited fork metadata is cleared (a reviewed side chat no longer
+  makes its reviewer look like a side chat); the fork is re-archived before the review returns.
+- Validation: exactly one JSON fence, evidence of at least 8 characters, no comment markers or instruction overrides
+  in memory text, more leak shapes (URL credentials, JWTs, `ses_` ids, home paths), lone surrogates and invalid
+  UTF-8 handled, an AGENTS.md with incomplete or repeated block markers is left untouched.
+- Writes go through a temporary file and a rename (no truncated file on failure, no write through a hardlink); the
+  AGENTS.md change check is case-sensitive on Windows too.

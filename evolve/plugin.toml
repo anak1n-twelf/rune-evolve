@@ -1,0 +1,16 @@
+id = "evolve"
+name = "Evolve"
+version = "0.2.0"
+# 1.13: session.header slots, AddPopover, AddCommand, AddSettingsPage and Process load there; optional services
+# (App, Console) are probed at runtime.
+contract = "1.13"
+description = "A self-improvement loop for agents: a silent reviewer proposes memories and skills from a session, with approval by default."
+authors = ["anak1n-twelf"]
+license = "MIT"
+os = ["windows", "linux"]
+
+[[stores]]
+name = "evolve"
+
+[[stores]]
+name = "prefs"

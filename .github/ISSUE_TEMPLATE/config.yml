@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security
+    url: https://github.com/anak1n-twelf/rune-evolve/security/advisories/new
+    about: Report a vulnerability in private. Please do not open a public issue for it.
