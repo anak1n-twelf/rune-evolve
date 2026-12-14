@@ -1,9 +1,10 @@
+#:schema ../plugin.schema.json
 id = "evolve"
 name = "Evolve"
-version = "0.2.1"
-# 1.13: session.header slots, AddPopover, AddCommand, AddSettingsPage and Process load there; optional services
-# (App, Console) are probed at runtime.
-contract = "1.13"
+version = "0.3.0"
+# 1.15: AddPanel and AddComposerPill join the 1.13 surface (session.header slots, AddPopover, AddCommand,
+# AddSettingsPage, Process); optional services (App, Console, Layout) are probed at runtime.
+contract = "1.15"
 description = "A self-improvement loop for agents: a silent reviewer proposes memories and skills from a session, with approval by default."
 authors = ["anak1n-twelf"]
 license = "MIT"

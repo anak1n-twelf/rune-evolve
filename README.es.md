@@ -6,7 +6,7 @@
 
 [![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
 [![Versión](https://img.shields.io/github/v/release/anak1n-twelf/rune-evolve?label=versi%C3%B3n)](https://github.com/anak1n-twelf/rune-evolve/releases/latest)
-[![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-contrato%20JS%201.13-6f42c1)](https://github.com/anomalyco/opencode-rune)
+[![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-contrato%20JS%201.15-6f42c1)](https://github.com/anomalyco/opencode-rune)
 [![Plataforma](https://img.shields.io/badge/plataforma-Windows%20%C2%B7%20Linux-2ea44f)](#requisitos)
 
 **[English](README.md)** · **Español**
@@ -20,7 +20,7 @@
 
 Evolve da a OpenCode Rune un bucle de automejora para agentes. Después de una sesión, bifurca la conversación en un
 revisor silencioso que busca lo que merece guardarse: reglas permanentes que dijiste, errores que se resolvieron y
-tareas que repites. Lo que encuentra vuelve como propuestas en un chip de la cabecera de la sesión. Tú apruebas lo
+tareas que repites. Lo que encuentra vuelve como propuestas en una píldora sobre el compositor y un panel lateral. Tú apruebas lo
 que se guarda, en un bloque de `AGENTS.md` o en un skill `evo-*`, y puedes deshacerlo después.
 
 - **Nada se guarda sin ti** por defecto. Cada memoria y cada skill espera tu aprobación, y todo lo guardado tiene
@@ -34,13 +34,38 @@ que se guarda, en un bloque de `AGENTS.md` o en un skill `evo-*`, y puedes desha
 
 ## Recorrido
 
+### El panel lateral
+
+![El panel lateral de Evolve: métricas, una propuesta pendiente con su ámbito y lo recién aprendido](evolve/docs/images/side-panel.png)
+
+Una píldora sobre el compositor muestra Evolve de un vistazo: un número atenuado con las memorias que lee la sesión,
+el número de novedades cuando hay algo que ver, **Evolucionando…** mientras corre una revisión y **Evolved +N**
+unos segundos cuando aprendió algo. Al pulsarla, o el birrete de la cabecera, el menú **+** del panel lateral o
+**Ctrl+Alt+E**, se abre el panel lateral: propuestas pendientes, lo recién aprendido (con Deshacer), las memorias de
+este proyecto y tus skills. Pasa el ratón por un skill para ver qué hace; el botón de papelera borra una memoria o un
+skill, con una segunda pulsación para confirmar.
+
+### Tus palabras se vuelven reglas
+
+Una revisión arranca sola cuando dices una regla ("nunca…", "siempre…", "a partir de ahora…") o corriges al agente
+("no, aquí es pnpm test"), aunque la charla no use herramientas. Una corrección se guarda como regla reutilizable con
+tu cita y la marca **De tu corrección**. En el modo por defecto Evolve pregunta antes; con **Memorias automáticas**
+tus reglas y correcciones se guardan al momento, con Deshacer.
+
+### Convive con Bots
+
+Los mensajes de otros bots, sus respuestas, las rutinas y las llamadas nunca cuentan como tus palabras, y las notas
+ocultas `<!-- remember -->` de un bot nunca sirven de prueba. En la sesión de un bot, el bot guarda lo personal (tu
+nombre, tus gustos); Evolve solo propone reglas de trabajo para todos los agentes y marca una propuesta que el bot ya
+recuerda.
+
 ### Cómo funciona una revisión
 
 ![El popover de aprobación con una propuesta pendiente](evolve/docs/images/popover.png)
 
 Ejecuta **Evolve: revisar sesión actual** desde la paleta de comandos, o activa la revisión automática en
 Ajustes (una sesión se revisa cuando queda inactiva tras un número de llamadas de herramienta que eliges, 15 por
-defecto). Entonces Evolve:
+defecto, o cuando dices una regla). Entonces Evolve:
 
 1. **Bifurca** la sesión en un revisor archivado con el agente `plan` y le envía un prompt autocontenido: sin
    herramientas, sin skills, sin lectura de archivos.
@@ -48,7 +73,7 @@ defecto). Entonces Evolve:
    máximo un skill `evo-*` para crear o mejorar.
 3. Evolve **valida** la respuesta: secretos, formatos, disparador, secciones, tamaños y evidencia de que de verdad
    lo dijiste. Lo inválido se descarta en silencio.
-4. Lo válido pasa a ser **propuestas** en el chip del birrete de la cabecera de la sesión. Abre **Ver detalles** para
+4. Lo válido pasa a ser **propuestas** en la píldora, el chip del birrete de la cabecera y el panel lateral. Abre **Ver detalles** para
    ver el skill completo, tus propias palabras o el resultado observado de la herramienta, y luego **Aprueba** o
    descarta.
 
@@ -118,11 +143,11 @@ llamadas de herramienta más. Las revisiones manuales siempre se ejecutan.
 **La revisión envía la conversación al proveedor del modelo de análisis.** Consulta la
 [privacidad](evolve/PRIVACY.md).
 
-### Nueve interruptores de funciones
+### Doce interruptores de funciones
 
 Ajustes › Evolve › **Funciones** activa o desactiva cada parte: revisión automática, memorias, lecciones, skills,
-memorias por proyecto, refuerzo de reglas repetidas, la guarda de rechazados recientemente, avisos de pérdida y
-mantenimiento de skills. Todas empiezan activadas salvo la revisión automática. Desactivar una solo detiene nuevas
+memorias por proyecto, refuerzo de reglas repetidas, la guarda de rechazados recientemente, avisos de pérdida,
+mantenimiento de skills, el chip de la cabecera, la píldora del compositor y el menú lateral. Todas empiezan activadas salvo la revisión automática. Desactivar una solo detiene nuevas
 propuestas, avisos o paneles; no se borra nada de lo guardado.
 
 ### Seguridad
@@ -142,7 +167,7 @@ Los detalles están en [SECURITY](SECURITY.md) (en inglés).
 ### Requisitos
 
 - **Windows o Linux.**
-- **OpenCode Rune** con plugins de JavaScript (contrato 1.13 o posterior).
+- **OpenCode Rune** con plugins de JavaScript (contrato 1.15 o posterior).
 - La carpeta de configuración de OpenCode debe existir (`%USERPROFILE%\.config\opencode` en Windows,
   `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` en Linux); Evolve no la crea.
 
@@ -196,7 +221,7 @@ que una actualización no los toca.
 | Ruta | Qué es |
 | --- | --- |
 | `evolve/` | El plugin: `plugin.toml`, `init.js`, `model.js`, `files.js`, locales, tests, capturas, README (EN/ES), PRIVACY, CHANGELOG |
-| `evolve/init.js` | Revisiones, eventos, el chip de la cabecera, el popover y los Ajustes |
+| `evolve/init.js` | Revisiones, eventos, el chip de la cabecera, la píldora, el panel lateral, el popover y los Ajustes |
 | `evolve/model.js` | Lógica pura: análisis, validación, renderizado y estado |
 | `evolve/files.js` | Los escritores protegidos de PowerShell y `sh` para skills y `AGENTS.md` |
 | `evolve/locales/` | Textos en inglés y español |

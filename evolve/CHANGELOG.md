@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 — 2026-12-14
+
+- **Composer pill + side panel:** an Evolve pill sits above the composer, always with a number so the host never draws an empty capsule: muted with how many memories the session reads, highlighted with the count of news (a review running, proposals, unseen learned items or notices). Clicking it opens a 440px side panel for that session, which is also in the side panel's + menu (Ctrl+Alt+E).
+- **Redesigned side panel:** native cards, icons and metrics (pending, memories, skills); refresh and settings icon buttons in the header; pending proposals as cards with kind icons and a scope button; Just learned with an Undo icon; memories with a This project / All projects switch, six rows and Show all; skills with an on/off switch and Keep when unused; warning callouts; an empty state with "Review this session". Works in light and dark.
+- **Delete memories and skills:** a trash button on every memory and skill row (panel and Settings), with a second press to confirm. A deleted memory leaves its AGENTS.md block and is not proposed again for 30 days; a deleted skill is removed from disk.
+- **Header chip always there:** at rest it is a compact icon that opens the panel; with news it shows the count. Long text wraps inside the cards instead of running out of them.
+- **See what a skill does:** each skill row shows its description on one line, and hovering it shows the full description and the first steps of its procedure (panel and Settings).
+- **Animated pill:** while a review runs the pill says "Evolving…" with a softly pulsing cap; when Evolve learns something it turns green with an animated cap and "Evolved +N" for 12 seconds. Both show even when the pill is switched off, so you can tell Evolve is working; it hides again when the review or the flash ends. Both icons are Rune's own cap with SMIL animation (frozen on frame 0 under reduced motion).
+- **Learns from direct corrections:** when you correct the agent ("no, here it's pnpm test", "wrong, use pnpm"), the reviewer can propose the reusable rule with your verbatim quote, marked "From your correction". A correction follows the approval mode like any other memory: it is saved directly (with Undo) in the automatic memories modes and waits for your approval in Ask mode.
+- **Reviews when you state a rule:** with automatic review on, a session is also reviewed when it goes idle after you state a rule or correct the agent, even with no tool calls (a chat with a bot, say); at most once per rule and two minutes apart.
+- **Plays well with Bots:** messages from other bots, their replies, routines and calls are never taken as your words; a bot's hidden <!-- remember --> notes are never evidence; in a bot's session personal facts are left to the bot, and a proposal the bot already remembers is marked "Also in <bot>'s memory".
+- **Side menu:** Evolve is listed in the side panel's + menu with Ctrl+Alt+E.
+- **Every surface is optional:** Settings › Evolve › Features now switches the header chip, the composer pill and the side menu (12 switches in three rows). The panel stays available through the command and the other surfaces.
+
 ## 0.2.1 — 2026-12-13
 
 - Stop a review if the original session model is unknown or cannot be restored after a failed attempt.

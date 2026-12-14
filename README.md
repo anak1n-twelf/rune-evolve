@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/anak1n-twelf/rune-evolve?label=release)](https://github.com/anak1n-twelf/rune-evolve/releases/latest)
-[![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-JS%20contract%201.13-6f42c1)](https://github.com/anomalyco/opencode-rune)
+[![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-JS%20contract%201.15-6f42c1)](https://github.com/anomalyco/opencode-rune)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux-2ea44f)](#requirements)
 
 **English** · **[Español](README.es.md)**
@@ -20,7 +20,7 @@
 
 Evolve gives OpenCode Rune a self-improvement loop for agents. After a session, it forks the conversation into a
 silent reviewer that looks for what is worth keeping: standing rules you stated, errors that were solved and tasks
-you repeat. What it finds comes back as proposals in a chip in the session header. You approve what should be
+you repeat. What it finds comes back as proposals in a pill above the composer and a side panel. You approve what should be
 saved, to an `AGENTS.md` block or to an `evo-*` skill, and you can undo it afterwards.
 
 - **Nothing is saved without you** by default. Every memory and skill waits for approval, and every saved item has
@@ -31,12 +31,36 @@ saved, to an `AGENTS.md` block or to an `evo-*` skill, and you can undo it after
 
 ## Feature tour
 
+### The side panel
+
+![The Evolve side panel: metrics, a pending proposal with its scope, and what was just learned](evolve/docs/images/side-panel.png)
+
+A pill above the composer shows Evolve at a glance: a muted number with the memories the session reads, the count of
+news when there is something to see, **Evolving…** while a review runs and **Evolved +N** for a few seconds when
+something was learned. Clicking it, the graduation cap in the session header, the side panel's **+** menu or
+**Ctrl+Alt+E** opens the side panel: pending proposals, what was just learned (with Undo), this project's memories
+and your skills. Hover a skill to see what it does; the trash button deletes a memory or a skill, with a second press
+to confirm.
+
+### Your words become rules
+
+A review starts by itself when you state a rule ("never…", "always…", "from now on…") or correct the agent ("no,
+here it's pnpm test"), even in a chat with no tool calls. A correction is saved as a reusable rule with your quote and
+marked **From your correction**. In the default mode Evolve asks first; with **Memories automatic** your rules and
+corrections are saved at once, with Undo.
+
+### Works with Bots
+
+Messages from other bots, their replies, routines and calls never count as your words, and a bot's hidden
+`<!-- remember -->` notes are never evidence. In a bot's session the bot keeps what is personal (your name, your
+tastes); Evolve only proposes working rules for every agent, and marks a proposal the bot already remembers.
+
 ### How a review works
 
 ![The approval popover with a pending proposal](evolve/docs/images/popover.png)
 
 Run **Evolve: review current session** from the command palette, or turn on automatic review in Settings (a session
-is reviewed when it goes idle after a number of tool calls you choose, 15 by default). Evolve then:
+is reviewed when it goes idle after a number of tool calls you choose, 15 by default, or after you state a rule). Evolve then:
 
 1. **Forks** the session into an archived reviewer on the `plan` agent and sends it a self-contained prompt: no
    tools, no skills, no file reads.
@@ -107,11 +131,11 @@ first automatic review, the next one needs at least 50 more tool calls. Manual r
 
 **The review sends the conversation to the provider of the analysis model.** See [PRIVACY](evolve/PRIVACY.md).
 
-### Nine feature switches
+### Twelve feature switches
 
 Settings › Evolve › **Features** turns each part on or off: automatic review, memories, lessons, skills, memories
-by project, reinforcement of restated rules, the rejected-recently guard, loss warnings and skill maintenance.
-All start on except automatic review. Turning one off only stops new proposals, warnings or panels; nothing stored
+by project, reinforcement of restated rules, the rejected-recently guard, loss warnings, skill maintenance, the
+header chip, the composer pill and the side menu. All start on except automatic review. Turning one off only stops new proposals, warnings or panels; nothing stored
 is deleted.
 
 ### Safety
@@ -130,7 +154,7 @@ Details are in [SECURITY](SECURITY.md).
 ### Requirements
 
 - **Windows or Linux.**
-- **OpenCode Rune** with JavaScript plugins (contract 1.13 or later).
+- **OpenCode Rune** with JavaScript plugins (contract 1.15 or later).
 - The OpenCode config folder must exist (`%USERPROFILE%\.config\opencode` on Windows,
   `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` on Linux); Evolve does not create it.
 
@@ -184,7 +208,7 @@ folder. The managed `AGENTS.md` blocks and the `evo-*` skills are files, so an u
 | Path | What it is |
 | --- | --- |
 | `evolve/` | The plugin: `plugin.toml`, `init.js`, `model.js`, `files.js`, locales, tests, screenshots, README (EN/ES), PRIVACY, CHANGELOG |
-| `evolve/init.js` | Reviews, events, the header chip, the popover and Settings |
+| `evolve/init.js` | Reviews, events, the header chip, the composer pill, the side panel, the popover and Settings |
 | `evolve/model.js` | Pure logic: parsing, validation, rendering and state |
 | `evolve/files.js` | The guarded PowerShell and `sh` writers for skills and `AGENTS.md` |
 | `evolve/locales/` | English and Spanish strings |

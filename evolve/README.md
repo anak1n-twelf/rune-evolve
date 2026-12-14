@@ -11,13 +11,15 @@ skills that the agent proposes from its own experience. New installations ask be
 ## How it works
 
 1. Run **Evolve: review current session** from the command palette (or turn on automatic review in
-   Settings › Evolve: a session is reviewed when it goes idle after 15 or more tool calls).
+   Settings › Evolve: a session is reviewed when it goes idle after 15 or more tool calls, or after you state a rule
+   or correct the agent).
 2. Evolve forks the session into an archived reviewer and sends it a self-contained prompt: no tools, no skills, no
    file reads. The reviewer answers one JSON block with user-stated facts (each with a verbatim quote of you) and at
    most one `evo-*` skill to create or improve.
 3. The answer is validated (secrets, formats, trigger, sections, sizes, evidence really said by you). Anything
    invalid is dropped silently.
-4. A graduation-cap chip in the session header shows pending proposals. **Approve** writes:
+4. The composer pill, the graduation-cap chip in the session header and the side panel (Ctrl+Alt+E) show pending
+   proposals. **Approve** writes:
    - the skill to `<OpenCode config>/skills/<id>/SKILL.md` (only `evo-*` ids; a skill Evolve did not create is
      never overwritten; the previous version is kept in the Store for rollback);
    - the facts to a managed `<!-- evolve:memory -->` block of the global `AGENTS.md` (about 2200 characters, the
@@ -47,7 +49,7 @@ disabled (its SKILL.md is renamed, nothing is deleted, Enable brings it back) or
 **Everything is adjustable in Settings › Evolve.** At the top, a grid of **Features** switches turns each part on or
 off: automatic review, memories, lessons (learn from errors), skills, memories by project (off: only general rules are
 requested), reinforcement of restated rules, the rejected-recently guard, loss warnings (memories that do not fit,
-a full queue) and skill maintenance. All start on except automatic review. Turning one off only stops new proposals,
+a full queue), skill maintenance, the header chip, the composer pill and the side menu. All start on except automatic review. Turning one off only stops new proposals,
 warnings or panels; nothing stored is deleted. Below: how many tool calls trigger an automatic review (5–40, default
 15); approval mode; memory block size (1200/2200/4000 characters); sessions before a new skill (1–4, default 2); days
 before a skill counts as unused (14/30/60/90, default 30); and a reset to defaults that keeps everything learned.

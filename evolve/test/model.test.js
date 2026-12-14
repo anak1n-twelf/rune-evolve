@@ -276,6 +276,63 @@ test("ask mode saves reinforcements at once and queues only new items", () => {
 	assert.deepEqual(only.auto.memories, [repeat]);
 	assert.deepEqual(M.splitByMode({ memories: [repeat, fresh], lessons: [] }, "memories").auto.memories, [repeat, fresh]);
 });
+test("direct corrections validate only from a real correction quote and keep correction", () => {
+	const base = { topic: "package-manager", scope: "project", text: "Run tests with pnpm test, not npm test." };
+	const quote = "no, aquí es pnpm test";
+	const saved = check({ memories: [{ ...base, evidence: quote, correction: true }] }, { userTexts: [quote] });
+	assert.ok(saved.ok);
+	assert.equal(saved.proposal.memories[0].correction, true);
+	// Without correction:true the same quote is not a standing rule, exactly as before.
+	assert.ok(!check({ memories: [{ ...base, evidence: quote }] }, { userTexts: [quote] }).ok);
+	// A correction-shaped quote still has to be the user's own words.
+	assert.ok(!check({ memories: [{ ...base, evidence: quote, correction: true }] }).ok);
+	// A plain request is neither a standing rule nor a correction, and a stray mid-sentence "no" is not one either.
+	for (const evidence of ["haz los tests", "creo que no hace falta correr los tests"]) {
+		assert.ok(!check({ memories: [{ ...base, evidence, correction: true }] }, { userTexts: [evidence] }).ok, evidence);
+	}
+	for (const evidence of ["wrong, use pnpm test", "not npm, use pnpm", "eso está mal, es pnpm test", "that's not how, do it with pnpm"]) {
+		const checked = check({ memories: [{ ...base, evidence, correction: true }] }, { userTexts: [evidence] });
+		assert.ok(checked.ok, evidence);
+		assert.equal(checked.proposal.memories[0].correction, true, evidence);
+	}
+	// A standing quote also passes with correction:true.
+	const standing = check({ memories: [{ ...memory, correction: true }] });
+	assert.ok(standing.ok);
+	assert.equal(standing.proposal.memories[0].correction, true);
+});
+test("splitByMode follows the approval mode for corrections like any other memory", () => {
+	const correction = { topic: "package-manager", scope: "project", text: "Run tests with pnpm test, not npm test.", evidence: "no, aquí es pnpm test", correction: true };
+	const fresh = { ...memory, topic: "new-rule" };
+	const repeat = { ...memory, topic: "spanish", reinforce: true };
+	for (const mode of ["memories", "all"]) {
+		const split = M.splitByMode({ memories: [correction, repeat, fresh], lessons: [], skill: mode === "all" ? skill : undefined }, mode);
+		assert.deepEqual(split.auto.memories, [correction, repeat, fresh], mode);
+		assert.equal(split.pending, undefined, mode);
+	}
+	const askSplit = M.splitByMode({ memories: [correction, repeat, fresh], lessons: [lesson] }, "ask");
+	assert.deepEqual(askSplit.auto.memories, [repeat]);
+	assert.deepEqual(askSplit.pending.memories, [correction, fresh]);
+	assert.deepEqual(askSplit.pending.lessons, [lesson]);
+	// A correction that also reinforces a stored rule follows the reinforcement rule like any other memory.
+	const both = { ...correction, reinforce: true };
+	const bothSplit = M.splitByMode({ memories: [both], lessons: [] }, "memories");
+	assert.deepEqual(bothSplit.auto.memories, [both]);
+	assert.equal(bothSplit.pending, undefined);
+	const bothAsk = M.splitByMode({ memories: [both], lessons: [] }, "ask");
+	assert.deepEqual(bothAsk.auto.memories, [both]);
+	assert.equal(bothAsk.pending, undefined);
+});
+test("the reviewer prompt offers direct corrections only while memories are on", () => {
+	const on = M.reviewPrompt({}, [], {}, "repo");
+	assert.ok(on.includes("DIRECT CORRECTION"));
+	assert.ok(on.includes("\"correction\":true"));
+	assert.ok(on.includes("Run tests with pnpm test, not npm test."));
+	const off = M.reviewPrompt({}, [], {}, "repo", { memories: false });
+	assert.ok(!off.includes("DIRECT CORRECTION"));
+	assert.ok(off.includes("MEMORIES are turned off by the user"));
+	assert.equal(off.split("\n").filter((line) => line === "```json").length, 1);
+	assert.equal(typeof M.parseProposal(off).skill.result, "string");
+});
 test("undo of a reinforcement restores the previous time and count", () => {
 	const before = { topic: "spanish", text: "Responde en español", evidence: "a", at: 1, reinforced: 3 };
 	const memories = M.mergeMemories([before], [{ topic: "spanish", text: before.text, evidence: "b", reinforce: true }], 10);
@@ -514,4 +571,181 @@ test("the reviewer prompt drops the reinforcement exception and the memories ins
 		assert.equal(fences(prompt), 1);
 		assert.equal(typeof M.parseProposal(prompt).skill.result, "string");
 	}
+});
+
+test("composerPill and sideMenu prefs default on and honor an explicit off", () => {
+	for (const key of ["composerPill", "sideMenu"]) {
+		assert.equal(M.prefs({})[key], true);
+		assert.equal(M.prefs({ [key]: false })[key], false);
+	}
+});
+
+test("headerChip pref defaults on and honors an explicit off", () => {
+	assert.equal(M.prefs({}).headerChip, true);
+	assert.equal(M.prefs({ headerChip: false }).headerChip, false);
+	assert.equal(M.prefs({ headerChip: "yes" }).headerChip, true);
+});
+
+test("skillSummary joins the full description with the first procedure lines", () => {
+	assert.equal(M.skillSummary(skill),
+		skill.description + "\n\n1. Inspect the header.\n2. Select the delimiter.");
+	// Blank lines are skipped, at most three lines are taken, and the next section ends the procedure.
+	assert.equal(M.skillSummary({ description: "Use when importing tables",
+		body: "Intro.\n## Procedure\n\nFirst step.\n\nSecond step.\nThird step.\nFourth step.\n## Pitfalls\nNever shown." }),
+		"Use when importing tables\n\nFirst step.\nSecond step.\nThird step.");
+	// A procedure may start on its heading line.
+	assert.equal(M.skillSummary({ description: "Use when importing tables", body: "## Procedure: inspect the header first.\nThen select the delimiter." }),
+		"Use when importing tables\n\ninspect the header first.\nThen select the delimiter.");
+});
+
+test("skillSummary falls back to the description alone and handles missing text", () => {
+	assert.equal(M.skillSummary({ description: skill.description, body: "## Pitfalls\nCheck for tabs." }), skill.description);
+	assert.equal(M.skillSummary({ description: skill.description, body: "" }), skill.description);
+	assert.equal(M.skillSummary({ description: skill.description }), skill.description);
+	assert.equal(M.skillSummary({ body: "## Procedure\nOnly a step." }), "Only a step.");
+	assert.equal(M.skillSummary({}), "");
+	assert.equal(M.skillSummary(undefined), "");
+	assert.equal(M.skillSummary(null), "");
+	assert.equal(M.skillSummary("evo-read-tables"), "");
+});
+
+test("skillSummary cuts long procedure lines and accepts CRLF line endings", () => {
+	const long = "Inspect " + "every column ".repeat(20);
+	const summary = M.skillSummary({ description: "Use when importing tables",
+		body: "## Procedure\r\n" + long + "\r\n\r\nSelect the delimiter.\r\n## Verification\r\nCount rows." });
+	assert.ok(!summary.includes("\r"));
+	const lines = summary.split("\n");
+	assert.equal(lines[0], "Use when importing tables");
+	assert.equal(lines[1], "");
+	assert.ok(Array.from(lines[2]).length <= 120, "first procedure line fits in about 120 characters");
+	assert.ok(lines[2].endsWith("…"));
+	assert.ok(lines[2].startsWith("Inspect every column"));
+	assert.equal(lines[3], "Select the delimiter.");
+	assert.equal(lines.length, 4);
+	// A lone CR line ending is a line ending too.
+	assert.equal(M.skillSummary({ description: "", body: "## Procedure\rFirst step.\rSecond step." }), "First step.\nSecond step.");
+});
+test("looksLikeRule sees standing rules and corrections, not one-off requests or bot-delivered texts", () => {
+	for (const text of ["siempre usa npm", "nunca salves nada en tmp de windows", "a partir de ahora usa pnpm",
+		"no, usa pnpm", "eso está mal, es pnpm", "always use tabs", "never use tmp", "wrong, use pnpm", "prefiero respuestas cortas"]) {
+		assert.ok(M.looksLikeRule(text), text);
+	}
+	for (const text of ["haz los tests", "importa esta tabla", "creo que no hace falta correr los tests", "", "   "]) {
+		assert.ok(!M.looksLikeRule(text), text);
+	}
+	for (const bad of [undefined, null, 42, {}]) assert.equal(M.looksLikeRule(bad), false, String(bad));
+	// Bots-delivered texts are never the user's rule, even with a standing word in them.
+	for (const text of ["[Message from bot Nyx] siempre usa npm", "[Reply from bot Nyx] nunca uses tmp",
+		"[Routine: daily] siempre revisa el correo", "[Call request] nunca guardes nada"]) {
+		assert.ok(!M.looksLikeRule(text), text);
+	}
+});
+test("userTexts excludes bot-delivered messages by the Bots prefixes, per message and per part", () => {
+	// Newest first, as the history arrives. The routine loses its whole message, the two-part bot message loses
+	// both parts (nothing leaks as user evidence), the top-level-text bot reply falls back to no text, and a
+	// genuine message keeps its own part while a delivered second part is dropped.
+	const texts = M.userTexts([
+		{ role: "user", parts: [{ type: "text", text: "[Routine: daily] siempre revisa" }] },
+		{ role: "user", parts: [{ type: "text", text: "siempre usa pnpm" }, { type: "text", text: "[Routine] otra parte" }] },
+		{ role: "user", parts: [{ type: "text", text: "[Message from bot Nyx] hola" }, { type: "text", text: "siempre usa npm" }] },
+		{ role: "user", text: "[Reply from bot Nyx] nunca uses tmp", parts: [{ type: "file" }] },
+		{ role: "user", parts: [{ type: "text", text: "prefiero respuestas en español" }] },
+	]);
+	assert.deepEqual(texts, ["prefiero respuestas en español", "siempre usa pnpm"]);
+	assert.deepEqual(M.userTexts([{ role: "user", parts: [{ type: "text", text: "[Call request] siempre usa npm" }] }]), []);
+	// A mention of the marker mid-sentence is the user's own text and stays.
+	assert.deepEqual(M.userTexts([{ role: "user", parts: [{ type: "text", text: "ayer llegó un [Message from bot Nyx], pero siempre uso npm" }] }]),
+		["ayer llegó un [Message from bot Nyx], pero siempre uso npm"]);
+	for (const prefix of M.NON_USER_PREFIXES) assert.ok(M.isNonUserText(prefix + " resta"), prefix);
+	assert.ok(!M.isNonUserText("siempre usa npm"));
+});
+test("rememberFacts parses bot hidden comments and old tags, and ignores other comments", () => {
+	assert.deepEqual(M.rememberFacts("Hola <!-- remember tmp-path: Nunca salves nada en tmp --> fin"),
+		[{ topic: "tmp-path", fact: "Nunca salves nada en tmp" }]);
+	assert.deepEqual(M.rememberFacts("<!--REMEMBER editor: Usa VS Code-->"), [{ topic: "editor", fact: "Usa VS Code" }]);
+	assert.deepEqual(M.rememberFacts("Text <remember topic=\"editor\">Usa VS Code</remember> end"), [{ topic: "editor", fact: "Usa VS Code" }]);
+	assert.deepEqual(M.rememberFacts("<remember>editor: Usa VS Code</remember>"), [{ topic: "editor", fact: "Usa VS Code" }]);
+	assert.deepEqual(M.rememberFacts("<!-- remember Nunca salves nada en tmp -->"), [{ topic: undefined, fact: "Nunca salves nada en tmp" }]);
+	assert.deepEqual(M.rememberFacts("<!-- nota: esto no es memoria -->"), []);
+	assert.deepEqual(M.rememberFacts("sin comentarios"), []);
+	for (const bad of [undefined, null, 42]) assert.deepEqual(M.rememberFacts(bad), []);
+});
+test("botFactsFromMessages takes assistant remember facts only, named and capped", () => {
+	const messages = [
+		{ type: "assistant", text: "ok <!-- remember tmp: Nunca salves nada en tmp de Windows -->" },
+		{ type: "user", text: "siempre <!-- remember tmp: esto no vale -->" },
+		{ type: "assistant", content: [{ type: "text", text: "<!-- remember editor: Usa VS Code -->" }] },
+	];
+	assert.deepEqual(M.botFactsFromMessages(messages, "Fuzzy Nyx"), [
+		{ name: "Fuzzy Nyx", fact: "Nunca salves nada en tmp de Windows" },
+		{ name: "Fuzzy Nyx", fact: "Usa VS Code" },
+	]);
+	assert.deepEqual(M.botFactsFromMessages(messages), [{ fact: "Nunca salves nada en tmp de Windows" }, { fact: "Usa VS Code" }]);
+	const many = Array.from({ length: 25 }, (_, i) => ({ type: "assistant", text: "<!-- remember t" + i + ": hecho " + i + " -->" }));
+	assert.equal(M.botFactsFromMessages(many, "Nyx").length, M.BOT_FACTS_LIMIT);
+	const long = M.botFactsFromMessages([{ type: "assistant", text: "<!-- remember t: " + "x".repeat(400) + " -->" }], "Nyx");
+	assert.ok(Array.from(long[0].fact).length <= M.BOT_FACT_MAX);
+	assert.deepEqual(M.botFactsFromMessages(undefined, "Nyx"), []);
+});
+test("ruleTextMatches compares normalized texts: case, accents, punctuation, inclusion and shared words", () => {
+	assert.equal(M.normalizeRuleText("¡NUNCA salves nada — en el Árbol TMP!"), "nunca salves nada en el arbol tmp");
+	assert.ok(M.ruleTextMatches("Responde en español", "responde EN ESPANOL!!"));
+	assert.ok(M.ruleTextMatches("¡Responde en español, por favor!", "responde en espanol"));
+	// Neither text includes the other as a string, but 7 of the shorter text's 8 words are shared.
+	assert.ok(M.ruleTextMatches("nunca salves nada en tmp de windows por favor", "nunca salves nada en el tmp de windows"));
+	assert.ok(!M.ruleTextMatches("usa siempre pnpm para los tests", "nunca salves nada en tmp de windows"));
+	for (const bad of ["", "   ", null, undefined]) assert.ok(!M.ruleTextMatches(bad, "nunca uses tmp"));
+	assert.ok(!M.ruleTextMatches("nunca uses tmp", ""));
+	const facts = [{ name: "Fuzzy Nyx", fact: "Nunca salves nada en el tmp de Windows" }, { name: "Nyx", fact: "Usa VS Code siempre" }];
+	assert.equal(M.matchingBotFact("Nunca salves nada en tmp de windows", facts), facts[0]);
+	assert.equal(M.matchingBotFact("responde siempre en español", facts), undefined);
+	assert.equal(M.matchingBotFact("nunca uses tmp", undefined), undefined);
+	assert.equal(M.botNameFromAgent("bot-fuzzy-nyx"), "Fuzzy Nyx");
+	assert.equal(M.botNameFromAgent("bot-rakazo"), "Rakazo");
+	assert.equal(M.botNameFromAgent("bot-"), "bot-");
+	for (const notBot of ["build", "bot", "", undefined, null, 42]) assert.equal(M.botNameFromAgent(notBot), undefined, String(notBot));
+});
+test("rule reviews need a pending rule and two minutes since the last automatic review; counts keep rules on reload", () => {
+	assert.equal(M.RULE_REVIEW_MIN_GAP, 120000);
+	assert.ok(M.ruleReviewDue(1, undefined, 1000));
+	assert.ok(M.ruleReviewDue(1, 0, 1000));
+	assert.ok(!M.ruleReviewDue(0, undefined, 1000));
+	assert.ok(!M.ruleReviewDue(2, 1000, 1000 + M.RULE_REVIEW_MIN_GAP - 1));
+	assert.ok(M.ruleReviewDue(2, 1000, 1000 + M.RULE_REVIEW_MIN_GAP));
+	const state = M.loadState(JSON.stringify({ counts: {
+		a: { tools: 0, at: 5, rules: 2, lastAutoReviewAt: 7 },
+		b: { rules: 1 },
+		c: { tools: 1, ruleSeen: true },
+		d: { tools: 2, rules: -3, lastAutoReviewAt: "ayer" },
+		e: null,
+	} }));
+	assert.deepEqual(state.counts, {
+		a: { tools: 0, at: 5, reviews: 0, rules: 2, lastAutoReviewAt: 7 },
+		b: { tools: 0, at: 0, reviews: 0, rules: 1 },
+		c: { tools: 1, at: 0, reviews: 0, rules: 1 },
+		d: { tools: 2, at: 0, reviews: 0 },
+	});
+});
+test("the reviewer prompt treats bot remember comments as private memory and splits bot-session roles", () => {
+	const fences = (prompt) => prompt.split("\n").filter((line) => line === "```json").length;
+	const plain = M.reviewPrompt({}, [], {}, "repo");
+	assert.ok(plain.includes("bot's private memory"));
+	assert.ok(plain.includes("never evidence"));
+	assert.ok(plain.includes("Evidence is only a short verbatim quote of what the USER wrote"));
+	assert.ok(!plain.includes("BOT SESSION"));
+	const bot = M.reviewPrompt({}, [], {}, "repo", { botAgent: "bot-fuzzy-nyx" });
+	assert.ok(bot.includes("BOT SESSION"));
+	assert.ok(bot.includes("Fuzzy Nyx"));
+	assert.ok(bot.includes("are saved by that bot itself in its own memory"));
+	assert.ok(bot.includes("do NOT propose them as Evolve memories"));
+	assert.ok(bot.includes("only working rules that must hold"));
+	assert.ok(bot.includes("for ANY agent (tools, paths, commands, conventions, how to work with files)"));
+	assert.ok(bot.includes("lessons from errors"));
+	for (const prompt of [plain, bot]) {
+		assert.equal(fences(prompt), 1);
+		assert.equal(typeof M.parseProposal(prompt).skill.result, "string");
+	}
+	// The alias options work too, and a non-bot agent is not a bot session.
+	assert.ok(M.reviewPrompt({}, [], {}, "repo", { agent: "bot-nyx" }).includes("BOT SESSION"));
+	assert.ok(!M.reviewPrompt({}, [], {}, "repo", { botAgent: "build" }).includes("BOT SESSION"));
 });

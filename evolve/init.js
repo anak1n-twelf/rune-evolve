@@ -45,6 +45,14 @@ module.exports = plugin.defineWindow((ctx) => {
 		modelsService = undefined;
 	}
 
+	// Layout opens the side panel from the composer pill; optional, like Models above.
+	let layout;
+	try {
+		layout = ctx.GetService("Layout");
+	} catch (e) {
+		layout = undefined;
+	}
+
 	try {
 		const app = ctx.GetService("App");
 		files.setPlatform(app != null ? app.Platform : undefined);
@@ -196,6 +204,23 @@ module.exports = plugin.defineWindow((ctx) => {
 	// Sessions whose review is running (one at a time per session).
 	const running = {};
 
+	// Composer pill flash after learning: while Date.now() < learnedFlash.until the pill shows the animated
+	// "evolve-learned" icon for 12 seconds. A flash started while another is still active adds its count.
+	let learnedFlash = { until: 0, count: 0 };
+	function flashLearned(count) {
+		if (!(count > 0)) return;
+		const now = Date.now();
+		const active = now < learnedFlash.until;
+		learnedFlash = { until: now + 12000, count: (active ? learnedFlash.count : 0) + count };
+		changed.Fire();
+		if (typeof task !== "undefined" && task && typeof task.spawn === "function" && typeof task.wait === "function") {
+			task.spawn(async () => {
+				await task.wait(12);
+				if (!disposed) changed.Fire();
+			});
+		}
+	}
+
 	// Reviewer forks left behind on a server the user switched away from mid-review: requests only reach the active
 	// server, so they are stopped and archived the next time that server is active and a review starts.
 	const orphans = {};
@@ -343,6 +368,15 @@ module.exports = plugin.defineWindow((ctx) => {
 				return;
 			}
 			const info = sessions.Get(sessionId);
+			// A bot's session runs with a "bot-..." agent (Session.agent; without one, or an empty value, the session
+			// is not a bot's). Its hidden <!-- remember ... --> comments are its private memory: they are collected
+			// here (from this session's assistant messages only, never from Bots' files), stored on the queue entry
+			// and shown on a proposal that repeats one, and the reviewer prompt is told to leave personal facts to
+			// the bot. A bot-memory repeat is never blocked: Evolve's rule is for every agent, the bot's is not.
+			const agent = info && typeof info.agent === "string" && info.agent !== "" ? info.agent : undefined;
+			const botSession = agent !== undefined && agent.startsWith("bot-");
+			const botName = botSession ? model.botNameFromAgent(agent) : undefined;
+			const botFacts = botSession ? model.botFactsFromMessages(model.items(history), botName ?? agent) : [];
 			// A project's memories go into its own AGENTS.md, which only exists on this machine for the local server.
 			const prefsNow = settings();
 			const project = prefsNow.projectMemories && key === "local" && info && typeof info.directory === "string"
@@ -396,6 +430,9 @@ module.exports = plugin.defineWindow((ctx) => {
 				reinforce: prefsNow.reinforce,
 				loaded,
 				rejected,
+				botAgent: agent,
+				botName,
+				isBot: botSession,
 			});
 			const used = await promptOnModel(forkId, info, promptText, model.pickReviewModel(prefsNow, catalog()));
 			if (!used) {
@@ -435,7 +472,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				const saved = await saveItems(split.auto, { sessionTitle, origin: "auto", project });
 				learnedCount = saved.count;
 				reinforcedCount = saved.reinforced;
-				if (saved.conflict) split.pending = { memories: [], lessons: [], skill: split.auto.skill };
+				if (saved.conflict) split.pending = { memories: split.pending ? split.pending.memories : [], lessons: split.pending ? split.pending.lessons : [], skill: split.auto.skill };
 			}
 			if (split.pending) {
 				// A full queue pushes out its oldest proposals: say which, instead of losing them silently.
@@ -454,6 +491,9 @@ module.exports = plugin.defineWindow((ctx) => {
 						project: project || undefined,
 						created: Date.now(),
 						proposal: split.pending,
+						// The bot facts this session's bot wrote (capped in botFactsFromMessages), so the card can
+						// badge a proposal that repeats one without ever reading Bots' files.
+						botFacts: botFacts.length > 0 ? botFacts : undefined,
 					}),
 				);
 				outcome = "queued";
@@ -462,6 +502,9 @@ module.exports = plugin.defineWindow((ctx) => {
 			}
 		} finally {
 			delete running[sessionId];
+			// Fire at once, before the archive below: the host re-asks show, so the pill stops saying
+			// "Evolving…" (or switches to the learned flash) without waiting for that request.
+			changed.Fire();
 			if (busy) busy.Dismiss();
 			// The server unarchives a session on a prompt: put the reviewer back out of the list, on its own server.
 			if (forkId && !disposed && serverKey() === key) {
@@ -638,8 +681,9 @@ module.exports = plugin.defineWindow((ctx) => {
 					project,
 					lesson: memory.kind === "lesson" ? true : undefined,
 					reinforce: match ? true : undefined,
+					correction: memory.correction === true ? true : undefined,
 					previous: previous
-						? { text: previous.text, evidence: previous.evidence, at: previous.at, kind: previous.kind, fix: previous.fix, reinforced: previous.reinforced }
+						? { text: previous.text, evidence: previous.evidence, at: previous.at, kind: previous.kind, fix: previous.fix, reinforced: previous.reinforced, correction: previous.correction === true ? true : undefined }
 						: undefined,
 					at: now,
 					origin: meta.origin,
@@ -653,6 +697,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 		if (learned.length > 0) {
 			setState(model.addLearned(getState(), learned));
+			// Only the entries this call just learned count towards the pill flash, not the whole Learned list.
+			flashLearned(learned.length);
 		}
 		return { complete, count: learned.length, reinforced, conflict };
 	}
@@ -733,6 +779,157 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	function keepSkill(id) {
 		setState(model.updateSkill(getState(), id, { kept: Date.now() }));
+	}
+
+	// Deleting memories and skills (irreversible, so the rows ask twice; see deleteControls below). `deleting` holds the
+	// rows being deleted ("m:<project>:<topic>" or "s:<id>"); `confirming` is the one row waiting for its second press.
+	const deleting = {};
+	let confirming = null;
+
+	// The right-hand controls of a deletable row: a trash icon button, then (same row, only one at a time) a danger
+	// "Delete" button and a cancel icon button, and a loader while the deletion runs. `onConfirm` does the deletion.
+	function deleteControls(deleteKey, onConfirm) {
+		if (deleting[deleteKey] === true) {
+			return [ui.loader({ key: "deleting-" + deleteKey, size: 14, shrink: false })];
+		}
+		if (confirming === deleteKey) {
+			return [
+				ui.button({
+					key: "confirm-delete-" + deleteKey,
+					text: t("action.confirmDelete"),
+					variant: "danger",
+					size: "small",
+					shrink: false,
+					onPress: () => {
+						confirming = null;
+						task.spawn(async () => {
+							await onConfirm();
+						});
+					},
+				}),
+				ui.iconButton({
+					key: "cancel-delete-" + deleteKey,
+					icon: "close-small",
+					variant: "ghost-muted",
+					size: "small",
+					shrink: false,
+					label: t("action.cancel"),
+					help: t("action.cancel"),
+					onPress: () => {
+						confirming = null;
+						changed.Fire();
+					},
+				}),
+			];
+		}
+		return [ui.iconButton({
+			key: "delete-" + deleteKey,
+			icon: "outline-trash",
+			variant: "ghost-muted",
+			size: "small",
+			shrink: false,
+			label: t("action.delete"),
+			help: t("action.delete"),
+			onPress: () => {
+				confirming = deleteKey;
+				changed.Fire();
+			},
+		})];
+	}
+
+	// Deletes one stored memory or lesson (same topic, same scope) for good: it leaves the Store, the "Just learned"
+	// rows for it can no longer be undone, a rejection keeps the reviewer from proposing it again for 30 days, and the
+	// AGENTS.md block of its scope is rewritten without it. cleanRejected only keeps "undo" or "discard" as a source,
+	// so the rejection is recorded as a discard (a "delete" source would be rewritten to that anyway).
+	async function deleteMemory(topic, project) {
+		const scopeProject = typeof project === "string" && project !== "" ? project : undefined;
+		const deleteKey = "m:" + (scopeProject ?? "") + ":" + topic;
+		if (deleting[deleteKey] === true) {
+			return;
+		}
+		const current = getState();
+		const target = model.memoriesFor(current.memories, scopeProject).find((m) => m.topic === topic);
+		if (!target) {
+			if (confirming === deleteKey) confirming = null;
+			changed.Fire();
+			return;
+		}
+		deleting[deleteKey] = true;
+		changed.Fire();
+		try {
+			const now = Date.now();
+			let next = {
+				...current,
+				memories: current.memories.filter((m) => !(isTable(m) && m.topic === topic && model.projectOf(m) === scopeProject)),
+			};
+			for (const item of model.toList(current.learned)) {
+				if (isTable(item) && item.kind === "memory" && item.topic === topic && model.projectOf(item) === scopeProject) {
+					next = model.updateLearned(next, item.id, { undone: true });
+				}
+			}
+			next = model.addRejected(next, [{
+				kind: target.kind === "lesson" ? "lesson" : "memory",
+				topic,
+				text: target.text,
+				project: scopeProject,
+				count: 1,
+				at: now,
+				source: "discard",
+			}], now);
+			setState(next);
+			let ok = false;
+			try {
+				ok = await syncAgents(scopeProject);
+			} catch (e) {
+				log("AGENTS.md sync after delete: " + String(e));
+			}
+			toast.Show(ok
+				? { title: t("toast.memoryDeleted"), variant: "success" }
+				: { title: t("toast.undoneStored"), description: t("toast.approvedStored.body") });
+		} finally {
+			delete deleting[deleteKey];
+			if (confirming === deleteKey) confirming = null;
+			changed.Fire();
+		}
+	}
+
+	// Deletes one skill: its folder goes only when its file is still the one Evolve wrote (files.removeSkill checks the
+	// expected content, as Undo does). A file already gone counts as deleted; any other failure leaves the Store alone.
+	async function deleteSkill(id) {
+		const deleteKey = "s:" + id;
+		if (deleting[deleteKey] === true) {
+			return;
+		}
+		const skill = getState().skills[id];
+		if (!isTable(skill)) {
+			if (confirming === deleteKey) confirming = null;
+			changed.Fire();
+			return;
+		}
+		deleting[deleteKey] = true;
+		changed.Fire();
+		try {
+			let err;
+			if (typeof files.removeSkill === "function") {
+				err = await files.removeSkill(processService, id, expectedSkill(id), skill.disabled === true);
+			} else {
+				err = "removeSkill unavailable";
+			}
+			const missing = err
+				? (typeof files.classify === "function" ? files.classify(err) === "missing" : String(err).includes("skill missing"))
+				: false;
+			if (err && !missing) {
+				log("delete skill: " + err);
+				toast.Show({ title: t("notice.skillChanged", { id }), variant: "error" });
+				return;
+			}
+			setState(model.forgetSkill(getState(), id));
+			toast.Show({ title: t("toast.skillDeleted", { id }), variant: "success" });
+		} finally {
+			delete deleting[deleteKey];
+			if (confirming === deleteKey) confirming = null;
+			changed.Fire();
+		}
 	}
 
 	async function approve(entryId) {
@@ -851,15 +1048,23 @@ module.exports = plugin.defineWindow((ctx) => {
 		return undefined;
 	}
 
-	// `reviews` (default: as stored) counts the session's automatic reviews, for the brake on the next one; an entry
-	// is kept while it has calls or reviews to remember.
-	function persistCount(sessionId, tools, reviews) {
+	// `reviews` (default: as stored) counts the session's automatic reviews, for the brake on the next one.
+	// `rules` (default: as stored) is the pending ruleSeen count: rules the user stated that no automatic review
+	// has consumed yet, kept even with no tool calls so a chat with a bot still reviews. `lastAutoReviewAt`
+	// (default: as stored) dates the last automatic review, for the rule brake. An entry is kept while it has
+	// calls, reviews, pending rules or a last-review time to remember; the new fields are written only when set.
+	function persistCount(sessionId, tools, reviews, rules, lastAutoReviewAt) {
 		const state = getState();
 		const counts = { ...state.counts };
 		const saved = counts[sessionId];
 		const count = typeof reviews === "number" ? reviews : saved ? saved.reviews ?? 0 : 0;
-		if (tools > 0 || count > 0) {
-			counts[sessionId] = { tools, at: Date.now(), reviews: count };
+		const pendingRules = typeof rules === "number" ? rules : saved ? (saved.rules ?? (saved.ruleSeen === true ? 1 : 0)) : 0;
+		const lastAuto = typeof lastAutoReviewAt === "number" ? lastAutoReviewAt : saved ? (saved.lastAutoReviewAt ?? 0) : 0;
+		if (tools > 0 || count > 0 || pendingRules > 0 || lastAuto > 0) {
+			const entry = { tools, at: Date.now(), reviews: count };
+			if (pendingRules > 0) entry.rules = pendingRules;
+			if (lastAuto > 0) entry.lastAutoReviewAt = lastAuto;
+			counts[sessionId] = entry;
 		} else {
 			delete counts[sessionId];
 		}
@@ -869,28 +1074,219 @@ module.exports = plugin.defineWindow((ctx) => {
 		setState({ ...state, counts });
 	}
 
+	function pendingRules(sessionId) {
+		const saved = getState().counts[sessionId];
+		return saved ? (saved.rules ?? (saved.ruleSeen === true ? 1 : 0)) : 0;
+	}
+
+	// Marks a rule the user just stated in this session as pending (persisted at once: rule messages are rare, and
+	// the mark must survive until the session goes idle). No tokens are spent here; the review it may cause on
+	// idle is the only cost, and only while autoReview is on.
+	function recordRuleSeen(sessionId) {
+		persistCount(sessionId, toolCount(sessionId), undefined, pendingRules(sessionId) + 1, undefined);
+	}
+
+	// Rule trigger, on the same event flow as the tool counting above: "message.part.updated" carries the texts
+	// (a part has no role of its own), and "message.updated" teaches which message is the user's, so a text part
+	// is only ever counted when its message is known to be the user's own. The mark is made whenever autoReview
+	// is on or off (it costs no tokens); a review only happens on idle, while autoReview is on. Texts Bots
+	// delivered (M.isNonUserText, the Bots prefixes) never count, nor do synthetic or ignored parts.
+	const ruleSeenParts = {};
+	const messageRoles = {};
+	const pendingRuleTexts = {};
+
+	function pruneSeen(map) {
+		if (Object.keys(map).length > 500) {
+			for (const key of Object.keys(map)) delete map[key];
+		}
+	}
+
+	function partSessionId(data, part) {
+		if (isTable(part) && typeof part.sessionID === "string") return part.sessionID;
+		if (isTable(part) && typeof part.sessionId === "string") return part.sessionId;
+		if (isTable(data) && typeof data.sessionID === "string") return data.sessionID;
+		if (isTable(data) && typeof data.sessionId === "string") return data.sessionId;
+		return eventSession(data);
+	}
+
+	function partMessageId(data, part) {
+		if (isTable(part)) {
+			if (typeof part.messageID === "string") return part.messageID;
+			if (typeof part.messageId === "string") return part.messageId;
+		}
+		if (isTable(data)) {
+			if (typeof data.messageID === "string") return data.messageID;
+			if (typeof data.messageId === "string") return data.messageId;
+			if (isTable(data.info) && typeof data.info.id === "string") return data.info.id;
+			if (isTable(data.message) && typeof data.message.id === "string") return data.message.id;
+		}
+		return undefined;
+	}
+
+	function explicitRole(data, part) {
+		const candidates = [
+			isTable(part) ? part.role : undefined,
+			isTable(part) ? part.messageRole : undefined,
+			isTable(data) ? data.role : undefined,
+			isTable(data) ? data.messageRole : undefined,
+			isTable(data) && isTable(data.info) ? data.info.role : undefined,
+			isTable(data) && isTable(data.message) ? model.roleOf(data.message) : undefined,
+		];
+		return candidates.find((value) => typeof value === "string" && value !== "");
+	}
+
+	function ruleTextKey(sessionId, messageId, text) {
+		const clean = model.trim(text);
+		return messageId ? "message:" + sessionId + ":" + messageId + ":" + clean : "text:" + sessionId + ":" + clean;
+	}
+
+	// One rule said once counts once: repeated updates of the same part or message are ignored after counting.
+	function considerRuleText(sessionId, text, key) {
+		if (typeof sessionId !== "string" || sessionId === "" || isReviewer(sessionId)) return;
+		if (typeof text !== "string" || model.trim(text) === "") return;
+		if (model.isNonUserText(text) || !model.looksLikeRule(text)) return;
+		if (key) {
+			if (ruleSeenParts[key] === true) return;
+			pruneSeen(ruleSeenParts);
+			ruleSeenParts[key] = true;
+		}
+		recordRuleSeen(sessionId);
+	}
+
+	function considerMessageTexts(sessionId, message, messageId) {
+		for (const text of model.userTexts([message])) {
+			considerRuleText(sessionId, text, ruleTextKey(sessionId, messageId, text));
+		}
+	}
+
+	function storePendingText(messageId, pending) {
+		pruneSeen(pendingRuleTexts);
+		const list = pendingRuleTexts[messageId] ?? [];
+		if (!list.some((item) => item.key === pending.key)) list.push(pending);
+		pendingRuleTexts[messageId] = list;
+	}
+
+	// Held texts whose message event never arrived by the time the session rests: count them now. On a host that
+	// sends message.updated this is almost unreachable (the role arrives with, or before, the part, and assistant
+	// texts are already excluded by then); it only rescues shapes that carry a text part with no role at all.
+	function flushPendingRuleTexts(sessionId) {
+		for (const messageId of Object.keys(pendingRuleTexts)) {
+			const pending = pendingRuleTexts[messageId];
+			if (pending.length === 0 || pending[0].sessionId !== sessionId) continue;
+			delete pendingRuleTexts[messageId];
+			for (const item of pending) considerRuleText(item.sessionId, item.text, item.key);
+		}
+	}
+
+	server.OnEvent("message.updated").Connect((event) => {
+		if (disposed || event.serverId !== serverKey()) {
+			return;
+		}
+		const data = event.data;
+		if (!isTable(data)) return;
+		const message = isTable(data.message) ? data.message : isTable(data.info) ? data.info : data;
+		const role = model.roleOf(message) || explicitRole(data, undefined);
+		const messageId = typeof message.id === "string" ? message.id : partMessageId(data, undefined);
+		if (messageId && role) {
+			pruneSeen(messageRoles);
+			messageRoles[messageId] = role;
+		}
+		const sessionId = (typeof message.sessionID === "string" ? message.sessionID : undefined) ?? partSessionId(data, undefined);
+		if (role === "user" && sessionId) {
+			considerMessageTexts(sessionId, message, messageId);
+			// A payload that carries the parts beside the info, rather than inside the message.
+			if (message !== data) considerMessageTexts(sessionId, data, messageId);
+		}
+		if (messageId && role && pendingRuleTexts[messageId]) {
+			const pending = pendingRuleTexts[messageId];
+			delete pendingRuleTexts[messageId];
+			if (role === "user") {
+				for (const item of pending) considerRuleText(item.sessionId, item.text, item.key);
+			}
+		}
+	});
+
+	server.OnEvent("message.part.updated").Connect((event) => {
+		if (disposed || event.serverId !== serverKey()) {
+			return;
+		}
+		const data = event.data;
+		const part = isTable(data) ? data.part : undefined;
+		const sessionId = partSessionId(data, part);
+		if (!sessionId || isReviewer(sessionId)) {
+			return;
+		}
+		if (isTable(part) && part.type === "text" && typeof part.text === "string" && model.trim(part.text) !== "" && !part.synthetic && !part.ignored) {
+			if (model.isNonUserText(part.text)) return;
+			const messageId = partMessageId(data, part);
+			const role = explicitRole(data, part) || (messageId ? messageRoles[messageId] : undefined);
+			const key = messageId
+				? ruleTextKey(sessionId, messageId, part.text)
+				: typeof part.id === "string" && part.id !== "" ? "part:" + part.id : ruleTextKey(sessionId, undefined, part.text);
+			if (role === "user") {
+				considerRuleText(sessionId, part.text, key);
+			} else if (role === undefined && messageId) {
+				// The part beat its message event: hold its text until the role is known.
+				storePendingText(messageId, { sessionId, text: part.text, key });
+			} else if (role === undefined) {
+				// No message to wait for either: count the text directly. A host that sends message ids always
+				// gives assistant parts theirs, so they still arrive with a known role above and never land here.
+				considerRuleText(sessionId, part.text, key);
+			}
+			return;
+		}
+		// Fallback for a part event carrying a whole message beside the part.
+		const message = isTable(data) && isTable(data.message) ? data.message : isTable(data) && isTable(data.info) ? data.info : undefined;
+		if (!message) return;
+		const messageId = typeof message.id === "string" ? message.id : partMessageId(data, part);
+		const role = model.roleOf(message) || explicitRole(data, part) || (messageId ? messageRoles[messageId] : undefined);
+		if (role === "user") {
+			considerMessageTexts(sessionId, message, messageId);
+		} else if (role === undefined && messageId) {
+			const text = model.textOf(message);
+			if (model.trim(text) !== "" && !model.isNonUserText(text)) {
+				storePendingText(messageId, { sessionId, text, key: ruleTextKey(sessionId, messageId, text) });
+			}
+		}
+	});
+
 	server.OnEvent("session.").Connect((event) => {
 		if (disposed || event.serverId !== serverKey() || !DONE[event.type]) {
 			return;
 		}
 		const sessionId = eventSession(event.data);
 		if (!sessionId || isReviewer(sessionId)) return;
-		if (event.type !== "session.idle" || !live[sessionId]) {
+		flushPendingRuleTexts(sessionId);
+		// A rule-only session (a chat with a bot, say) may have no live tool entry at all: a pending rule in the
+		// persisted counts is enough to decide here. Without either, there is nothing to decide.
+		const rules = pendingRules(sessionId);
+		if (event.type !== "session.idle" || (!live[sessionId] && rules === 0)) {
 			return;
 		}
 		const tools = toolCount(sessionId);
 		const info = sessions.Get(sessionId);
 		const saved = getState().counts[sessionId];
 		const reviews = saved ? saved.reviews ?? 0 : 0;
-		if (!autoReview() || !model.autoReviewDue(tools, reviews, settings().autoThreshold) || (info && info.busy)) {
-			// The persisted count becomes the base again on the next tool part; the part ids are not needed.
-			persistCount(sessionId, tools);
+		const now = Date.now();
+		// Two triggers, same brakes otherwise (reviewer sessions and busy sessions never review): enough tool
+		// calls since the last review, or a rule the user stated still pending. AUTO_REVIEW_REPEAT governs only
+		// the tool trigger; the rule trigger has its own brake (one review per stated rule, consumed below, and
+		// at least M.RULE_REVIEW_MIN_GAP since this session's last automatic review).
+		const due = autoReview()
+			&& !(info && info.busy)
+			&& ((live[sessionId] && model.autoReviewDue(tools, reviews, settings().autoThreshold))
+				|| model.ruleReviewDue(rules, saved ? saved.lastAutoReviewAt : undefined, now));
+		if (!due) {
+			// The persisted count becomes the base again on the next tool part; the part ids are not needed. A
+			// rule pending within its gap (or while autoReview or the session is busy) stays pending for a later idle.
+			persistCount(sessionId, tools, reviews, rules, saved ? saved.lastAutoReviewAt : undefined);
 			delete live[sessionId];
 			return;
 		}
-		// Reset first: a failed review must not fire again on the next idle.
+		// Reset first: a failed review must not fire again on the next idle. The pending rules are consumed by
+		// this review either way (its history already contains them), and the review time starts the rule brake.
 		delete live[sessionId];
-		persistCount(sessionId, 0, reviews + 1);
+		persistCount(sessionId, 0, reviews + 1, 0, now);
 		task.spawn(async () => {
 			await review(sessionId, "auto", tools);
 		});
@@ -899,13 +1295,47 @@ module.exports = plugin.defineWindow((ctx) => {
 	// UI ---------------------------------------------------------------------------------------------------------------
 
 	// Official Rune draws no popover card: the plugin draws the app's (AGENTS.md, Popovers).
-	function card(content) {
+	function popoverCard(content) {
 		return ui.frame({ key: "evolve-card", w: 400, maxH: 560, radius: 12, border: "border-weak", fill: "surface-1", shadow: "floating", clip: true }, [content]);
+	}
+
+	// A panel card: one raised surface with a hairline border; the popover's pending proposals use it too. No w: "full":
+	// a column parent stretches it, and a full width inside a padded parent would overflow by that padding.
+	function card(key, children) {
+		return ui.col({ key, fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 12, gap: 10 }, children);
+	}
+
+	// A list card: the same surface with no padding; each row is padded on its own and rows are divided. Each row sits
+	// in a column (which stretches it to the card width) instead of a full-width box, for the same padding reason.
+	function listCard(key, rows) {
+		const children = [];
+		rows.forEach((row, index) => {
+			children.push(ui.col({ key: key + "-row-" + index, px: 12, py: 10 }, [row]));
+			if (index < rows.length - 1) {
+				children.push(ui.divider({ key: key + "-divider-" + index, color: "border-weak" }));
+			}
+		});
+		return ui.col({ key, fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 0 }, children);
+	}
+
+	// The small caps label above a card, with its count badge and an optional trailing control.
+	function sectionHeader(title, count, trailing) {
+		const children = [ui.text(title, { size: 12, weight: "medium", color: "text-weak", wrap: true, shrink: true, minW: 0 })];
+		if (count > 0) {
+			children.push(ui.badge({ key: "section-badge", text: String(count), shrink: false }));
+		}
+		children.push(ui.spacer({ key: "section-spacer", grow: 1 }));
+		if (trailing) {
+			children.push(trailing);
+		}
+		return ui.row({ gap: 8, align: "center" }, children);
 	}
 
 	// Popover: one proposal at a time, short lines first; evidence and the skill text behind "Show details".
 	let cursor = 0;
 	const expanded = {};
+	// The panel's Memories segmented control: this project's memories first, then the global ones.
+	let memoryScope = "project";
 
 	function section(label, rows) {
 		return ui.col({ gap: 4 }, [ui.text(label, { size: 11, color: "text-weak" })].concat(rows));
@@ -917,105 +1347,149 @@ module.exports = plugin.defineWindow((ctx) => {
 			return undefined;
 		}
 		const isProject = item.scope === "project";
-		return ui.button({
-			key: "scope-" + list + "-" + item.topic,
-			text: isProject ? t("scope.project", { name: model.projectName(entry.project) }) : t("scope.global"),
+		const key = "scope-" + list + "-" + item.topic;
+		// A small outline button in a row of its own, so it hugs its text: where the item will be written, and
+		// pressing it moves it between this project and every project.
+		return ui.row({ key: key + "-row" }, [ui.button({
+			key,
+			text: isProject ? model.projectName(entry.project) : t("scopes.global"),
+			icon: isProject ? "folder" : "globe",
 			help: t("scope.help"),
-			variant: "ghost-muted",
+			variant: "outline",
 			size: "small",
 			onPress: () => setState(model.setItemScope(getState(), entry.id, list, item.topic, isProject ? "global" : "project")),
-		});
+		})]);
 	}
 
-	function itemLine(text, tag) {
-		const line = ui.text("• " + text, { size: 13, color: "text-base", wrap: true, grow: 1, shrink: true, minW: 0 });
-		return tag ? ui.row({ gap: 6, align: "start" }, [line, tag]) : line;
+	// One proposed item: its kind icon at the left, then the text, the scope pill and (open) the evidence.
+	function entryItem(entry, list, item, icon, lines) {
+		const column = [
+			ui.text(item.text, { key: list + "-text-" + item.topic, size: 13, color: "text-base", wrap: true }),
+		];
+		if (item.correction === true) {
+			// In a row of its own so the badge hugs its label under the text, as scopeTag does for its pill.
+			column.push(ui.row({ key: list + "-correction-row-" + item.topic }, [
+				ui.badge({ key: list + "-correction-" + item.topic, text: t("entry.correction"), help: t("entry.correction.help"), shrink: false }),
+			]));
+		}
+		// The same rule is already in that bot's private memory: only a badge, never a block (Evolve's copy is
+		// for every agent, the bot's only for that bot).
+		const alsoBot = model.matchingBotFact(item.text, entry.botFacts);
+		if (alsoBot && typeof alsoBot.name === "string" && model.trim(alsoBot.name) !== "") {
+			column.push(ui.row({ key: list + "-alsoBot-row-" + item.topic }, [
+				ui.badge({ key: list + "-alsoBot-" + item.topic, text: t("entry.alsoBot", { name: alsoBot.name }), shrink: false }),
+			]));
+		}
+		for (const line of lines ?? []) column.push(line);
+		const tag = scopeTag(entry, list, item);
+		if (tag) {
+			column.push(tag);
+		}
+		if (expanded[entry.id] === true) {
+			if (list === "memories") {
+				column.push(ui.text(t("entry.evidence", { quote: item.evidence }), { key: "m-evidence-" + item.topic, size: 11, color: "text-weaker", wrap: true }));
+			} else {
+				if (item.error) {
+					column.push(ui.text(t("entry.error", { quote: item.error }), { key: "l-error-" + item.topic, size: 11, color: "text-weaker", wrap: true }));
+				}
+				if (item.result) {
+					column.push(ui.text(t("entry.result", { quote: item.result }), { key: "l-result-" + item.topic, size: 11, color: "text-weaker", wrap: true }));
+				}
+			}
+		}
+		return ui.row({ key: list + "-" + item.topic, gap: 10, align: "start" }, [
+			ui.icon(icon, { key: list + "-icon-" + item.topic, color: "icon-weak", shrink: false }),
+			ui.col({ key: list + "-col-" + item.topic, grow: 1, shrink: true, minW: 0, gap: 2 }, column),
+		]);
 	}
 
 	function entryView(entry) {
 		const proposal = entry.proposal ?? {};
 		const open = expanded[entry.id] === true;
-		const rows = [ui.text(t("entry.from", { title: entry.sessionTitle ?? "" }), { size: 12, color: "text-weak", wrap: true })];
-		const memories = model.toList(proposal.memories);
-		if (memories.length > 0) {
-			rows.push(
-				section(
-					t("entry.remembers"),
-					memories.map((memory) =>
-						ui.col({ key: "m-" + memory.topic, gap: 1 }, [
-							itemLine(memory.text, scopeTag(entry, "memories", memory)),
-							open
-								? ui.text(t("entry.evidence", { quote: memory.evidence }), { size: 11, color: "text-weaker", wrap: true })
-								: undefined,
-						].filter(Boolean)),
-					),
-				),
-			);
+		const rows = [
+			ui.row({ key: "entry-head-" + entry.id, gap: 8, align: "center" }, [
+				ui.icon("comment", { key: "entry-icon-" + entry.id, color: "icon-weaker", shrink: false }),
+				ui.text(t("entry.from", { title: entry.sessionTitle ?? "" }), { size: 12, color: "text-weak", wrap: true, grow: 1, shrink: true, minW: 0 }),
+				ui.text(ago(entry.created), { size: 11, color: "text-weaker", shrink: false }),
+			]),
+		];
+		for (const memory of model.toList(proposal.memories)) {
+			rows.push(entryItem(entry, "memories", memory, "outline-brain", []));
 		}
-		const lessons = model.toList(proposal.lessons);
-		if (lessons.length > 0) {
-			rows.push(
-				section(
-					t("entry.lessons"),
-					lessons.map((lesson) =>
-						ui.col({ key: "l-" + lesson.topic, gap: 1 }, [
-							itemLine(lesson.text, scopeTag(entry, "lessons", lesson)),
-							ui.text(t("entry.fix", { fix: lesson.fix }), { size: 12, color: "text-weak", wrap: true }),
-							open ? ui.text(t("entry.error", { quote: lesson.error }) + (lesson.result ? "\n" + t("entry.result", { quote: lesson.result }) : ""), { size: 11, color: "text-weaker", wrap: true }) : undefined,
-						].filter(Boolean)),
-					),
-				),
-			);
+		for (const lesson of model.toList(proposal.lessons)) {
+			rows.push(entryItem(
+				entry,
+				"lessons",
+				lesson,
+				"outline-hexagonal-warning",
+				[ui.text(t("entry.fix", { fix: lesson.fix }), { key: "l-fix-" + lesson.topic, size: 12, color: "text-weak", wrap: true })],
+			));
 		}
 		const skill = proposal.skill;
 		if (skill) {
-			const skillRows = [
-				ui.text(skill.id, { size: 13, weight: "medium", color: "text-strong", wrap: true }),
-				ui.text(skill.description + (open && skill.result ? "\n" + t("entry.result", { quote: skill.result }) : ""), { size: 12, color: "text-weak", wrap: true }),
+			// The id is a single token: truncate (the host ellipsis) is the last-resort guard against it overflowing.
+			const lines = [
+				ui.text(skill.id, { key: "skill-id-" + entry.id, size: 13, weight: "medium", color: "text-base", wrap: true, truncate: true }),
+				ui.text(skill.description, { key: "skill-desc-" + entry.id, size: 12, color: "text-weak", wrap: true }),
 			];
+			if (open && skill.result) {
+				lines.push(ui.text(t("entry.result", { quote: skill.result }), { key: "skill-result-" + entry.id, size: 11, color: "text-weaker", wrap: true }));
+			}
 			if (open) {
-				skillRows.push(
-					ui.box({ w: "full", radius: 8, fill: "surface-2", pad: 8 }, [
-						ui.text(skill.body, { size: 11, mono: true, color: "text-base", wrap: true }),
+				lines.push(
+					ui.box({ key: "skill-body-" + entry.id, radius: 8, fill: "surface-2", pad: 8 }, [
+						ui.text(skill.body, { size: 11, mono: true, color: "text-base", wrap: true, grow: 1, shrink: true, minW: 0 }),
 					]),
 				);
 			}
-			rows.push(section(t(skill.action === "patch" ? "entry.patch" : "entry.create"), skillRows));
+			rows.push(ui.row({ key: "skill-" + entry.id, gap: 10, align: "start" }, [
+				ui.icon("post-skill", { key: "skill-icon-" + entry.id, color: "icon-weak", shrink: false }),
+				ui.col({ key: "skill-col-" + entry.id, grow: 1, shrink: true, minW: 0, gap: 2 }, lines),
+			]));
 		}
-		const details = ui.button({
-			key: "details-" + entry.id,
-			text: t(open ? "action.hideDetails" : "action.details"),
-			variant: "ghost-muted",
-			size: "small",
-			onPress: () => {
-				expanded[entry.id] = !open;
-				changed.Fire();
-			},
-		});
-		const actions = approving[entry.id]
-			? [ui.text(t("entry.saving"), { size: 12, color: "text-weak" })]
-			: [
-					ui.button({
-						key: "discard-" + entry.id,
-						text: t("action.discard"),
-						variant: "ghost-muted",
-						size: "small",
-						onPress: () => discard(entry.id),
-					}),
-					ui.button({
-						key: "approve-" + entry.id,
-						text: t("action.approve"),
-						variant: "primary",
-						size: "small",
-						onPress: () => {
-							task.spawn(async () => {
-								await approve(entry.id);
-							});
-						},
-					}),
-				];
-		rows.push(ui.row({ gap: 6, align: "center" }, [ui.box({ grow: 1 }, [details])].concat(actions)));
-		return ui.col({ key: entry.id, gap: 10 }, rows);
+		const footer = [
+			ui.button({
+				key: "details-" + entry.id,
+				icon: open ? "chevron-down" : "chevron-right",
+				text: t(open ? "action.hideDetails" : "action.details"),
+				variant: "ghost-muted",
+				size: "small",
+				shrink: false,
+				onPress: () => {
+					expanded[entry.id] = !open;
+					changed.Fire();
+				},
+			}),
+			ui.spacer({ key: "entry-spacer-" + entry.id, grow: 1 }),
+		];
+		if (approving[entry.id]) {
+			footer.push(ui.text(t("entry.saving"), { size: 12, color: "text-weak", shrink: false }));
+		} else {
+			footer.push(
+				ui.button({
+					key: "discard-" + entry.id,
+					text: t("action.discard"),
+					variant: "ghost-muted",
+					size: "small",
+					shrink: false,
+					onPress: () => discard(entry.id),
+				}),
+				ui.button({
+					key: "approve-" + entry.id,
+					text: t("action.approve"),
+					variant: "primary",
+					size: "small",
+					shrink: false,
+					onPress: () => {
+						task.spawn(async () => {
+							await approve(entry.id);
+						});
+					},
+				}),
+			);
+		}
+		rows.push(ui.row({ key: "entry-foot-" + entry.id, gap: 6, align: "center" }, footer));
+		return card(entry.id, rows);
 	}
 
 	function renderPopover(view) {
@@ -1026,14 +1500,14 @@ module.exports = plugin.defineWindow((ctx) => {
 			const total = state.queue.length;
 			if (cursor >= total) cursor = Math.max(0, total - 1);
 			const header = [
-				ui.icon("graduation-cap", { color: "icon-weak" }),
-				ui.text(t("popover.title"), { size: 14, weight: "semibold", color: "text-strong", grow: 1 }),
+				ui.icon("graduation-cap", { color: "icon-weak", shrink: false }),
+				ui.text(t("popover.title"), { size: 14, weight: "semibold", color: "text-strong", grow: 1, shrink: true, minW: 0 }),
 			];
 			if (total > 1) {
 				header.push(
-					ui.iconButton({ key: "prev", variant: "ghost", icon: "chevron-left", label: t("action.previous"), size: "small", onPress: () => { cursor = (cursor + total - 1) % total; changed.Fire(); } }),
-					ui.text(t("popover.position", { index: cursor + 1, count: total }), { size: 12, color: "text-weak" }),
-					ui.iconButton({ key: "next", variant: "ghost", icon: "chevron-right", label: t("action.next"), size: "small", onPress: () => { cursor = (cursor + 1) % total; changed.Fire(); } }),
+					ui.iconButton({ key: "prev", variant: "ghost", icon: "chevron-left", label: t("action.previous"), size: "small", shrink: false, onPress: () => { cursor = (cursor + total - 1) % total; changed.Fire(); } }),
+					ui.text(t("popover.position", { index: cursor + 1, count: total }), { size: 12, color: "text-weak", shrink: false }),
+					ui.iconButton({ key: "next", variant: "ghost", icon: "chevron-right", label: t("action.next"), size: "small", shrink: false, onPress: () => { cursor = (cursor + 1) % total; changed.Fire(); } }),
 				);
 			}
 			const children = [ui.row({ gap: 6, align: "center" }, header)];
@@ -1048,6 +1522,7 @@ module.exports = plugin.defineWindow((ctx) => {
 							text: t("action.clear"),
 							variant: "ghost-muted",
 							size: "small",
+							shrink: false,
 							onPress: () => setState({ ...getState(), notices: [] }),
 						}),
 					]),
@@ -1066,31 +1541,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				children.push(
 					section(
 						t("popover.learned"),
-						recent.map((item) =>
-							ui.row({ key: item.id, gap: 6, align: "center" }, [
-								ui.text(item.kind === "memory" ? "• " + item.text + (item.reinforce ? " · " + t("learned.reinforced") : "") + (item.project ? " · " + model.projectName(item.project) : "") : t(item.created ? "learned.skillNew" : "learned.skillUpdated", { id: item.skillId }), {
-									size: 13,
-									color: item.seen === true ? "text-weak" : "text-base",
-									wrap: true,
-									grow: 1,
-									shrink: true,
-									minW: 0,
-								}),
-								undoing[item.id]
-									? ui.text(t("entry.saving"), { size: 12, color: "text-weak" })
-									: ui.button({
-											key: "undo-" + item.id,
-											text: t("action.undo"),
-											variant: "ghost-muted",
-											size: "small",
-											onPress: () => {
-												task.spawn(async () => {
-													await undo(item.id);
-												});
-											},
-										}),
-							]),
-						),
+						recent.map((item) => learnedRow(state, item)),
 					),
 				);
 			}
@@ -1109,21 +1560,39 @@ module.exports = plugin.defineWindow((ctx) => {
 			}
 			const footer = { ask: "popover.footer", memories: "popover.footer.memories", all: "popover.footer.all" }[approvalMode()];
 			children.push(ui.text(t(footer), { size: 11, color: "text-weaker", wrap: true }));
-			return card(ui.col({ w: "full", pad: 14, gap: 12, maxH: 560, scrollY: true }, children));
+			return popoverCard(ui.col({ w: "full", pad: 14, gap: 12, maxH: 560, scrollY: true }, children));
 		});
 	}
 
+	// Header chip: there whenever its switch is on and this is not the reviewer fork, so Evolve stays reachable
+	// from every session. At rest it is a compact graduation-cap icon button that opens this session's panel; with
+	// news it shows the count and opens the queue popover, except with an empty queue (only unseen learned items
+	// or notices), where pressing it opens the panel instead, because the popover only reviews proposals.
 	function renderChip(view, props) {
+		if (settings().headerChip === false) return undefined;
+		if (typeof props.sessionId === "string" && isReviewer(props.sessionId)) return undefined;
 		const state = getState();
 		const _ = stateValue.Version() + changed.Version();
 		const unseen = model.toList(state.learned).filter((item) => !item.undone && item.seen !== true).length;
 		const count = state.queue.length + unseen;
 		// Only a review of this header's session counts as busy; another session's review says nothing about this one.
 		const busy = props.sessionId !== undefined && running[props.sessionId] === true;
-		if (count === 0 && state.notices.length === 0 && !busy) {
-			return undefined;
-		}
 		const key = "evolve-chip-" + (props.sessionId ?? "");
+		const openThisPanel = () => {
+			if (props.sessionId) openPanel({ sessionId: props.sessionId, directory: sessionDirectory(props.sessionId) });
+			else openPanel({});
+		};
+		if (count === 0 && state.notices.length === 0 && !busy) {
+			return ui.iconButton({
+				key,
+				icon: "graduation-cap",
+				variant: "ghost-muted",
+				size: "small",
+				label: t("chip.open"),
+				help: t("chip.open"),
+				onPress: openThisPanel,
+			});
+		}
 		const label = busy ? t("chip.reviewing") : t("chip.label", { count });
 		return ui.row({ align: "center" }, [
 			ui.button({
@@ -1135,6 +1604,10 @@ module.exports = plugin.defineWindow((ctx) => {
 				label,
 				help: label,
 				onPress: () => {
+					if (state.queue.length === 0) {
+						openThisPanel();
+						return;
+					}
 					popover.Toggle({ id: "queue", anchorKey: key, triggerKey: key, side: "bottom", align: "end" });
 					// What was learned on its own counts as news until the popover has been opened once.
 					task.spawn(async () => {
@@ -1146,8 +1619,472 @@ module.exports = plugin.defineWindow((ctx) => {
 		]);
 	}
 
+	const PANEL = "evolve";
+	// directory -> resolved project root ("" when the folder has none), filled async by resolveProject.
+	const projectCache = new Map();
+
+	function sessionDirectory(sessionId) {
+		if (!sessionId) return "";
+		try {
+			const info = sessions.Get(sessionId);
+			return info && typeof info.directory === "string" ? info.directory : "";
+		} catch (e) {
+			return "";
+		}
+	}
+
+	// The longest known project root that is an ancestor of the directory: the synchronous fallback while
+	// files.projectRoot (a spawned shell probe) has not resolved yet.
+	function knownProjectFor(directory, state) {
+		if (typeof directory !== "string" || directory === "") return "";
+		const roots = new Set(model.projects(state.memories));
+		for (const entry of state.queue) if (entry.project) roots.add(entry.project);
+		for (const item of model.toList(state.learned)) if (item.project) roots.add(item.project);
+		const dir = directory.toLowerCase();
+		let best = "";
+		for (const root of roots) {
+			const r = root.toLowerCase();
+			const under = dir === r || dir.startsWith(r.endsWith("\\") || r.endsWith("/") ? r : r + "\\") || dir.startsWith(r + "/");
+			if (under && root.length > best.length) best = root;
+		}
+		return best;
+	}
+
+	function resolveProject(directory) {
+		if (typeof directory !== "string" || directory === "" || projectCache.has(directory)) return;
+		if (typeof files.projectRoot !== "function" || typeof task.spawn !== "function") return;
+		projectCache.set(directory, "");
+		task.spawn(async () => {
+			try {
+				const root = await files.projectRoot(processService, directory);
+				if (typeof root === "string" && root !== "") projectCache.set(directory, root);
+			} catch (e) {}
+			if (!disposed) changed.Fire();
+		});
+	}
+
+	function projectFor(directory, state) {
+		if (!settings().projectMemories) return "";
+		if (typeof directory !== "string" || directory === "") return "";
+		return projectCache.get(directory) || knownProjectFor(directory, state);
+	}
+
+	// Composer pill: always shown with a label, so the host never draws its capsule with an empty text hole.
+	// For 12 seconds after Evolve learns something (saveItems calls flashLearned) it shows the animated
+	// "evolve-learned" icon with the "Evolved +N" label and a success tone, even when the Composer pill
+	// setting is off; a reviewer session never shows it. While a review of this session runs (busy) it
+	// shows the calmer "evolve-working" icon and "Evolving…" whether the pill setting is on or off, so the
+	// user can tell Evolve is working: with the pill off it hides as soon as the review ends, unless the
+	// learned flash is showing, in which case it hides when that flash expires. Otherwise, with news for
+	// this session (proposals, unseen learned items or notices) it highlights the count; at rest it stays
+	// muted with the number of memories this session reads. Only a fresh install with nothing saved hides
+	// it. Clicking it opens the panel scoped to this session. No renderMenu: with one, the host shows its
+	// fixed 320pt popover and run never fires.
+	function pillView(props) {
+		const state = getState();
+		const _ = stateValue.Version() + changed.Version() + prefs.Version();
+		const sessionId = props && props.sessionId;
+		if (typeof sessionId === "string" && isReviewer(sessionId)) return undefined;
+		// The learned flash appears even with the pill setting off: the user asked to see Evolve learn, briefly.
+		if (Date.now() < learnedFlash.until) {
+			return {
+				icon: "evolve-learned",
+				label: t("pill.evolved", { count: learnedFlash.count }),
+				title: t("pill.evolved.title", { count: learnedFlash.count }),
+				tone: "success",
+			};
+		}
+		// A running review appears even with the pill setting off, so the user can tell Evolve is working.
+		const busy = sessionId !== undefined && running[sessionId] === true;
+		if (busy) {
+			return {
+				icon: "evolve-working",
+				label: t("pill.evolving"),
+				title: t("pill.title"),
+				tone: state.notices.length > 0 ? "warning" : "accent",
+			};
+		}
+		if (settings().composerPill === false) return undefined;
+		const unseen = model.toList(state.learned).filter((item) => !item.undone && item.seen !== true).length;
+		const mine = state.queue.filter((entry) => entry.sessionId === sessionId).length;
+		const count = mine + unseen;
+		const notices = state.notices.length;
+		if (count === 0 && notices === 0) {
+			const directory = (props && typeof props.directory === "string" && props.directory) || sessionDirectory(sessionId);
+			resolveProject(directory);
+			const project = projectFor(directory, state);
+			const visible = model.visibleMemories(state.memories, project).length;
+			if (visible === 0 && Object.keys(state.skills).length === 0) return undefined;
+			return {
+				icon: "graduation-cap",
+				label: String(visible),
+				title: t("pill.restTitle", { count: visible }),
+				tone: undefined,
+			};
+		}
+		return {
+			icon: "graduation-cap",
+			label: String(count > 0 ? count : notices),
+			title: t("pill.title"),
+			tone: notices > 0 ? "warning" : "accent",
+		};
+	}
+
+	function openPanel(props) {
+		const sessionId = props && props.sessionId;
+		const directory = (props && typeof props.directory === "string" && props.directory) || sessionDirectory(sessionId);
+		resolveProject(directory);
+		if (layout && typeof layout.OpenPanel === "function") {
+			if (sessionId) layout.OpenPanel(PANEL, { sessionId });
+			else layout.OpenPanel(PANEL);
+		} else {
+			popover.Toggle({ id: "queue", anchorKey: "evolve-chip-" + (sessionId ?? ""), triggerKey: "evolve-chip-" + (sessionId ?? ""), side: "bottom", align: "end" });
+		}
+		task.spawn(async () => {
+			await task.wait(1);
+			if (!disposed) setState(model.markLearnedSeen(getState()));
+		});
+	}
+
+	function learnedRow(state, item) {
+		const text = item.kind === "memory"
+			? item.text + (item.reinforce ? " · " + t("learned.reinforced") : "") + (item.project ? " · " + model.projectName(item.project) : "")
+			: t(item.created ? "learned.skillNew" : "learned.skillUpdated", { id: item.skillId });
+		const children = [
+			ui.icon("check-small", { key: "learned-icon-" + item.id, color: "status-success", shrink: false }),
+			ui.text(text, { size: 13, color: item.seen === true ? "text-weak" : "text-base", wrap: true, grow: 1, shrink: true, minW: 0 }),
+		];
+		if (item.correction === true) {
+			children.push(ui.badge({ key: "learned-correction-" + item.id, text: t("entry.correction"), help: t("entry.correction.help"), shrink: false }));
+		}
+		if (!item.undone && model.canUndo(state, item)) {
+			children.push(undoing[item.id]
+				? ui.loader({ key: "undo-loading-" + item.id, size: 14, shrink: false })
+				: ui.iconButton({
+					key: "undo-" + item.id,
+					icon: "outline-undo",
+					variant: "ghost-muted",
+					size: "small",
+					shrink: false,
+					label: t("action.undo"),
+					help: t("action.undo"),
+					onPress: () => {
+						task.spawn(async () => {
+							await undo(item.id);
+						});
+					},
+				}));
+		}
+		return ui.row({ key: item.id, gap: 8, align: "center" }, children);
+	}
+
+	// The memories of one scope for the panel: the chosen scope's rows (six at a time), the visible total and
+	// the other projects' summary. A memory already shown under "Just learned" (same topic or text in the same
+	// scope) is not repeated here.
+	function memoryGroups(state, project, shownLearned, scope) {
+		const shown = model.toList(shownLearned).filter((item) => isTable(item) && item.kind === "memory");
+		const isShown = (memory) => shown.some((item) =>
+			model.projectOf(item) === model.projectOf(memory)
+			&& (item.topic === memory.topic || item.text === memory.text));
+		const forProject = scope === "project" && Boolean(project);
+		const full = forProject ? model.memoriesFor(state.memories, project) : model.memoriesFor(state.memories);
+		const list = full.filter((memory) => !isShown(memory));
+		// What does not fit in the block is judged on the full scope list, the just-learned rows included.
+		const omitted = new Set(model.omittedFromBlock(full, forProject, settings().blockCap).map((m) => m.topic));
+		const warn = settings().lossWarnings;
+		const scopeId = forProject ? "this-project" : "global";
+		const open = expanded["mem-" + scopeId] === true;
+		const rows = list.slice(0, open ? list.length : 6).map((m) => {
+			const lines = [ui.text(m.text, { key: "mem-text-" + scopeId + "-" + m.topic, size: 13, color: "text-base", wrap: true })];
+			if (m.kind === "lesson" && m.fix) {
+				lines.push(ui.text(t("entry.fix", { fix: m.fix }), { key: "mem-fix-" + scopeId + "-" + m.topic, size: 12, color: "text-weak", wrap: true }));
+			}
+			const children = [
+				ui.icon(m.kind === "lesson" ? "outline-hexagonal-warning" : "outline-brain", { key: "mem-icon-" + scopeId + "-" + m.topic, color: "icon-weaker", shrink: false }),
+				ui.col({ key: "mem-col-" + scopeId + "-" + m.topic, grow: 1, shrink: true, minW: 0, gap: 2 }, lines),
+			];
+			// While this row is confirming or deleting, the badges at the right give way to the delete controls.
+			const memProject = model.projectOf(m);
+			const memDeleteKey = "m:" + (memProject ?? "") + ":" + m.topic;
+			if (confirming !== memDeleteKey && deleting[memDeleteKey] !== true) {
+				if ((m.reinforced ?? 0) > 0) {
+					children.push(ui.badge({ key: "mem-reinforced-" + scopeId + "-" + m.topic, text: "×" + m.reinforced, shrink: false }));
+				}
+				if (warn && omitted.has(m.topic)) {
+					children.push(ui.badge({ key: "mem-outside-" + scopeId + "-" + m.topic, text: t("panel.outsideBlock"), help: t("panel.outsideBlock.help"), shrink: false }));
+				}
+			}
+			children.push(...deleteControls(memDeleteKey, () => deleteMemory(m.topic, memProject)));
+			return ui.row({ key: "mem-row-" + scopeId + "-" + m.topic, gap: 8, align: "start" }, children);
+		});
+		if (list.length === 0) {
+			rows.push(ui.text(t("panel.emptyMemories"), { key: "mem-empty-" + scopeId, size: 13, color: "text-weak", wrap: true }));
+		}
+		if (list.length > 6) {
+			rows.push(ui.button({
+				key: "mem-toggle-" + scopeId,
+				text: open ? t("panel.showLess") : t("panel.showAll", { count: list.length }),
+				variant: "ghost-muted",
+				size: "small",
+				onPress: () => {
+					expanded["mem-" + scopeId] = !open;
+					changed.Fire();
+				},
+			}));
+		}
+		const others = model.toList(state.memories).filter((m) => isTable(m) && model.projectOf(m) && model.projectOf(m) !== project && !isShown(m));
+		return { rows, total: list.length, others: others.length, otherProjects: model.projects(others).length };
+	}
+
+	// One compact row per skill: icon, id and short usage detail, Keep when stale, the on/off switch and delete.
+	function skillPanelRows(state) {
+		const now = Date.now();
+		const stale = {};
+		for (const item of model.staleSkills(state, now, settings().staleDays)) stale[item.id] = true;
+		const ids = Object.keys(state.skills).sort((a, b) => Number(Boolean(stale[b])) - Number(Boolean(stale[a])) || a.localeCompare(b));
+		return ids.map((id) => {
+			const skill = state.skills[id];
+			const off = skill.disabled === true;
+			const neverUsed = (skill.uses ?? 0) === 0 && !(typeof skill.used === "number" && skill.used > 0);
+			let detail;
+			let detailColor = "text-weaker";
+			if (off) {
+				detail = t("panel.skillOff");
+			} else if (stale[id]) {
+				detail = t("panel.skillStale", { days: settings().staleDays });
+				detailColor = "status-warning";
+			} else if (neverUsed) {
+				detail = t("panel.skillNotUsedYet");
+			} else {
+				detail = t("panel.skillUsed", { when: ago(skill.used), count: skill.uses ?? 0 });
+			}
+			// Under the id: a one-line preview of what the skill does (size 12, text-weak), then the usage
+			// detail. UiTextProps caps text at maxLines (1.15) and truncate ends it with an ellipsis; the
+			// 70-character preview keeps the node itself short, and shrink/minW keep the column in the card.
+			const textLines = [
+				// The id is a single token: truncate (the host ellipsis) guards against it overflowing the row.
+				ui.text(id, { key: "skill-name-" + id, size: 13, color: "text-base", wrap: true, truncate: true, shrink: true, minW: 0 }),
+			];
+			const shortDescription = typeof skill.description === "string" ? model.preview(model.oneLine(skill.description), 70) : "";
+			if (shortDescription !== "") {
+				textLines.push(ui.text(shortDescription, { key: "skill-desc-" + id, size: 12, color: "text-weak", wrap: true, truncate: true, maxLines: 1, shrink: true, minW: 0 }));
+			}
+			textLines.push(ui.text(detail, { key: "skill-detail-" + id, size: 11, color: detailColor, wrap: true, shrink: true, minW: 0 }));
+			// Hovering the text shows what the skill does: help is a plain string on UiBoxProps, so the
+			// multiline summary (description plus procedure lines) fits without a rich ui.tooltip wrapper.
+			// The panel sits at the right, so the tooltip opens to its left.
+			const textProps = { key: "skill-col-" + id, grow: 1, shrink: true, minW: 0, gap: 1 };
+			const summary = model.skillSummary(skill);
+			if (summary !== "") {
+				textProps.help = summary;
+				textProps.helpSide = "left";
+			}
+			const children = [
+				ui.icon("post-skill", { key: "skill-icon-" + id, color: "icon-weaker", shrink: false }),
+				ui.col(textProps, textLines),
+			];
+			// While this row is confirming or deleting, Keep and the switch give way to the delete controls.
+			const skillDeleteKey = "s:" + id;
+			if (confirming !== skillDeleteKey && deleting[skillDeleteKey] !== true) {
+				if (stale[id] && !off) {
+					children.push(ui.button({ key: "keep-" + id, text: t("action.keep"), variant: "ghost-muted", size: "small", shrink: false, onPress: () => keepSkill(id) }));
+				}
+				children.push(ui.switch({
+					key: "skill-switch-" + id,
+					checked: !off,
+					label: id,
+					shrink: false,
+					disabled: toggling[id] === true,
+					onChange: (event) => {
+						task.spawn(async () => {
+							await setSkillEnabled(id, event.checked === true);
+						});
+					},
+				}));
+			}
+			children.push(...deleteControls(skillDeleteKey, () => deleteSkill(id)));
+			return ui.row({ key: "skill-" + id, gap: 8, align: "center" }, children);
+		});
+	}
+
+	function renderPanel(view, props) {
+		const state = getState();
+		const version = stateValue.Version() + changed.Version() + prefs.Version();
+		const sessionId = props && props.sessionId;
+		return view.Memo("panel-" + (sessionId ?? ""), version, () => {
+			const directory = (props && typeof props.directory === "string" && props.directory) || sessionDirectory(sessionId);
+			resolveProject(directory);
+			const project = projectFor(directory, state);
+			let title = "";
+			try {
+				const info = sessionId ? sessions.Get(sessionId) : undefined;
+				title = info && typeof info.title === "string" ? info.title : "";
+			} catch (e) {}
+			const queue = [...state.queue].sort((a, b) => Number(b.sessionId === sessionId) - Number(a.sessionId === sessionId) || (a.created ?? 0) - (b.created ?? 0));
+			const skillCount = Object.keys(state.skills).length;
+			const sessionTitlePart = sessionId ? title || t("panel.thisSession") : title;
+			const scopeLine = [project ? model.projectName(project) : t("scopes.global"), sessionTitlePart].filter(Boolean).join(" · ");
+			// The same checks as the "review" command: no session, or a reviewer session, is never reviewed.
+			const onReview = () => {
+				if (!sessionId) {
+					toast.Info(t("toast.noSession"));
+					return;
+				}
+				if (isReviewer(sessionId)) {
+					toast.Info(t("toast.isReviewer"));
+					return;
+				}
+				task.spawn(async () => {
+					await review(sessionId, "manual");
+				});
+			};
+			const headerRow = [
+				ui.icon("graduation-cap", { color: "icon-weak", shrink: false }),
+				ui.text(t("panel.title"), { size: 15, weight: "semibold", color: "text-strong", grow: 1, shrink: true, minW: 0 }),
+				ui.iconButton({
+					key: "review-now",
+					icon: "refresh",
+					variant: "ghost-muted",
+					size: "small",
+					shrink: false,
+					label: t("panel.review"),
+					help: t("panel.review"),
+					disabled: running[sessionId] === true,
+					onPress: onReview,
+				}),
+			];
+			// Settings live behind Layout.OpenSettings (the page id given to AddSettingsPage below).
+			if (layout && typeof layout.OpenSettings === "function") {
+				headerRow.push(ui.iconButton({
+					key: "open-settings",
+					icon: "settings-gear",
+					variant: "ghost-muted",
+					size: "small",
+					shrink: false,
+					label: t("panel.settings"),
+					help: t("panel.settings"),
+					onPress: () => layout.OpenSettings("evolve"),
+				}));
+			}
+			const children = [
+				ui.col({ key: "panel-header", w: "full", gap: 4 }, [
+					ui.row({ gap: 8, align: "center" }, headerRow),
+					ui.text(scopeLine, { size: 12, color: "text-weaker", wrap: true }),
+				]),
+			];
+			state.notices.forEach((noticeItem, index) => {
+				const calloutRow = [
+					ui.icon("warning", { color: "status-warning", shrink: false }),
+					ui.text(t(noticeItem.key, noticeItem.args), { size: 12, color: "text-base", wrap: true, grow: 1, shrink: true, minW: 0 }),
+				];
+				if (index === state.notices.length - 1) {
+					calloutRow.push(ui.iconButton({
+						key: "clear-notices",
+						icon: "close-small",
+						variant: "ghost-muted",
+						size: "small",
+						shrink: false,
+						label: t("action.clear"),
+						onPress: () => setState({ ...getState(), notices: [] }),
+					}));
+				}
+				children.push(ui.box({ key: "notice-callout-" + index, w: "full", fill: "status-warning-bg", radius: 8, pad: 10 }, [
+					ui.row({ gap: 8, align: "center" }, calloutRow),
+				]));
+			});
+			const justLearned = model.toList(state.learned)
+				.filter((item) => !item.undone && model.canUndo(state, item))
+				.slice(-5)
+				.reverse();
+			const isEmpty = queue.length === 0 && justLearned.length === 0 && state.memories.length === 0 && skillCount === 0;
+			if (running[sessionId] === true) {
+				children.push(ui.row({ key: "panel-reviewing", gap: 8, align: "center" }, [
+					ui.loader({ key: "panel-reviewing-loader", size: 14 }),
+					ui.shimmer(t("panel.reviewing"), { size: 12 }),
+				]));
+			}
+			if (isEmpty) {
+				children.push(ui.col({ key: "panel-empty", w: "full", pad: 24, gap: 8, align: "center" }, [
+					ui.icon("graduation-cap", { key: "panel-empty-icon", size: 28, color: "icon-weaker" }),
+					ui.text(t("panel.emptyTitle"), { size: 14, weight: "medium", color: "text-strong", wrap: true, textAlign: "center" }),
+					ui.text(t("panel.emptyBody"), { size: 12, color: "text-weak", wrap: true, textAlign: "center" }),
+					ui.button({
+						key: "empty-review",
+						text: t("panel.emptyReview"),
+						variant: "primary",
+						size: "small",
+						disabled: running[sessionId] === true,
+						onPress: onReview,
+					}),
+				]));
+			} else {
+				const metricColumn = (value, label, key) => ui.col({ key, grow: 1, shrink: true, minW: 0, align: "center", gap: 2 }, [
+					ui.metric({ key: key + "-value", value, text: String(value), size: 20, weight: "semibold", tabular: true, color: "text-strong" }),
+					ui.text(t(label), { size: 11, color: "text-weak" }),
+				]);
+				children.push(ui.box({ key: "panel-metrics", w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, py: 12 }, [
+					ui.row({ w: "full", gap: 8, align: "stretch" }, [
+						metricColumn(queue.length, "panel.metric.pending", "metric-pending"),
+						ui.divider({ key: "metric-divider-1", vertical: true, color: "border-weak" }),
+						metricColumn(state.memories.length, "panel.metric.memories", "metric-memories"),
+						ui.divider({ key: "metric-divider-2", vertical: true, color: "border-weak" }),
+						metricColumn(skillCount, "panel.metric.skills", "metric-skills"),
+					]),
+				]));
+				if (queue.length > 0) {
+					children.push(ui.col({ key: "section-pending", w: "full", gap: 8 }, [
+						sectionHeader(t("panel.pending"), queue.length),
+						...queue.map((entry) => entryView(entry)),
+					]));
+				}
+				if (justLearned.length > 0) {
+					children.push(ui.col({ key: "section-learned", w: "full", gap: 8 }, [
+						sectionHeader(t("panel.justLearned"), justLearned.length),
+						listCard("learned-list", justLearned.map((item) => learnedRow(state, item))),
+					]));
+				}
+				const effectiveScope = project ? memoryScope : "global";
+				const groups = memoryGroups(state, project, justLearned, effectiveScope);
+				const scopeControl = project ? ui.segmented({
+					key: "memory-scope",
+					items: [
+						{ id: "project", icon: "folder", label: t("panel.scopeProject") },
+						{ id: "global", icon: "globe", label: t("scopes.global") },
+					],
+					value: effectiveScope,
+					onChange: (event) => {
+						memoryScope = event.value === "global" ? "global" : "project";
+						changed.Fire();
+					},
+				}) : undefined;
+				const memorySection = [
+					sectionHeader(t("panel.memories"), groups.total, scopeControl),
+					listCard("memory-list-" + effectiveScope, groups.rows),
+				];
+				if (groups.otherProjects > 0) {
+					memorySection.push(ui.text(
+						t("panel.alsoOtherProjects", { count: groups.otherProjects }) + " · " + t("scopes.memories", { count: groups.others }),
+						{ size: 11, color: "text-weaker", wrap: true },
+					));
+				}
+				children.push(ui.col({ key: "section-memories", w: "full", gap: 8 }, memorySection));
+				if (settings().maintenance && skillCount > 0) {
+					children.push(ui.col({ key: "section-skills", w: "full", gap: 8 }, [
+						sectionHeader(t("panel.skills"), skillCount),
+						listCard("skills-list", skillPanelRows(state)),
+					]));
+				}
+			}
+			return ui.col({ w: "full", h: "full" }, [
+				ui.col({ grow: 1, minH: 0, scrollY: true }, [
+					ui.col({ w: "full", pad: 16, gap: 16 }, children),
+				]),
+			]);
+		});
+	}
+
 	// The feature switches at the top of Settings › Evolve, in this order, FEATURE_COLUMNS to a row.
-	const FEATURES = ["autoReview", "memories", "lessons", "skills", "projectMemories", "reinforce", "rejectedGuard", "lossWarnings", "maintenance"];
+	const FEATURES = ["autoReview", "memories", "lessons", "skills", "projectMemories", "reinforce", "rejectedGuard", "lossWarnings", "headerChip", "composerPill", "sideMenu", "maintenance"];
 	const FEATURE_COLUMNS = 4;
 
 	// A settings row with a switch for a boolean pref.
@@ -1353,7 +2290,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		return days <= 0 ? t("maintenance.today") : t("maintenance.daysAgo", { count: days });
 	}
 
-	// Skill maintenance: Evolve's skills with their last use; unused ones are offered for disabling, never removed.
+	// Skill maintenance: Evolve's skills with their last use; unused ones are offered for disabling, and any can be deleted.
 	function renderMaintenance(state) {
 		const now = Date.now();
 		const stale = {};
@@ -1368,16 +2305,22 @@ module.exports = plugin.defineWindow((ctx) => {
 					+ ((skill.corrections ?? 0) > 0 ? " · " + t("maintenance.corrections", { count: skill.corrections }) : "")
 					+ (stale[id] ? " · " + t("maintenance.stale", { days: settings().staleDays }) : "");
 			const buttons = toggling[id]
-				? [ui.text(t("entry.saving"), { size: 12, color: "text-weak" })]
+				? [ui.text(t("entry.saving"), { size: 12, color: "text-weak", shrink: false })]
 				: off
-					? [ui.button({ key: "enable-" + id, text: t("action.enable"), variant: "ghost-muted", size: "small", onPress: () => task.spawn(async () => { await setSkillEnabled(id, true); }) })]
+					? [ui.button({ key: "enable-" + id, text: t("action.enable"), variant: "ghost-muted", size: "small", shrink: false, onPress: () => task.spawn(async () => { await setSkillEnabled(id, true); }) })]
 					: stale[id]
 						? [
-								ui.button({ key: "keep-" + id, text: t("action.keep"), variant: "ghost-muted", size: "small", onPress: () => keepSkill(id) }),
-								ui.button({ key: "disable-" + id, text: t("action.disable"), variant: "primary", size: "small", onPress: () => task.spawn(async () => { await setSkillEnabled(id, false); }) }),
+								ui.button({ key: "keep-" + id, text: t("action.keep"), variant: "ghost-muted", size: "small", shrink: false, onPress: () => keepSkill(id) }),
+								ui.button({ key: "disable-" + id, text: t("action.disable"), variant: "primary", size: "small", shrink: false, onPress: () => task.spawn(async () => { await setSkillEnabled(id, false); }) }),
 							]
-						: [ui.button({ key: "disable-" + id, text: t("action.disable"), variant: "ghost-muted", size: "small", onPress: () => task.spawn(async () => { await setSkillEnabled(id, false); }) })];
-			return ui.settingsRow({ id: "skill-" + id, title: id, description: detail }, ui.row({ gap: 6, align: "center" }, buttons));
+						: [ui.button({ key: "disable-" + id, text: t("action.disable"), variant: "ghost-muted", size: "small", shrink: false, onPress: () => task.spawn(async () => { await setSkillEnabled(id, false); }) })];
+			// Deleting sits beside the existing buttons, with the same two-step confirmation as the panel rows.
+			if (!toggling[id]) buttons.push(...deleteControls("s:" + id, () => deleteSkill(id)));
+			// UiSettingsRowProps carries help, so hovering the row shows the same summary as in the panel.
+			const rowProps = { id: "skill-" + id, title: id, description: detail };
+			const summary = model.skillSummary(skill);
+			if (summary !== "") rowProps.help = summary;
+			return ui.settingsRow(rowProps, ui.row({ gap: 6, align: "center" }, buttons));
 		});
 		if (rows.length === 0) {
 			rows.push(ui.settingsRow({ id: "skills-none", title: t("maintenance.none"), description: t("maintenance.none.description") }));
@@ -1390,6 +2333,30 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	ctx.AddSlot({ id: "chip", at: "session.header", order: -30, render: renderChip });
 	ctx.AddPopover({ id: "queue", title: t("popover.title"), width: 400, render: renderPopover });
+	try {
+		if (typeof ctx.AddComposerPill === "function") {
+			ctx.AddComposerPill({ id: "evolve", order: -30, show: pillView, run: openPanel });
+		}
+	} catch (e) {
+		log("composer pill unavailable: " + String(e));
+	}
+	try {
+		if (typeof ctx.AddPanel === "function") {
+			ctx.AddPanel({
+				id: PANEL,
+				title: t("panel.title"),
+				description: t("panel.description"),
+				icon: "graduation-cap",
+				launcher: false,
+				order: 20,
+				width: 440,
+				mobile: { title: t("panel.title"), order: 20, kind: "tab" },
+				render: renderPanel,
+			});
+		}
+	} catch (e) {
+		log("panel unavailable: " + String(e));
+	}
 
 	ctx.AddCommand({
 		id: "review",
@@ -1411,6 +2378,47 @@ module.exports = plugin.defineWindow((ctx) => {
 			await review(routed.id, "manual");
 		},
 	});
+
+	ctx.AddCommand({
+		id: "openPanel",
+		title: t("command.openPanel"),
+		description: t("command.openPanel.description"),
+		keywords: "evolve panel learned memories skills abrir panel aprendido memorias skills",
+		bind: "mod+alt+e",
+		section: "session",
+		requiresSession: true,
+		run: async () => {
+			const routed = sessions.Routed();
+			if (!routed) {
+				toast.Info(t("toast.noSession"));
+				return;
+			}
+			openPanel({ sessionId: routed.id, directory: sessionDirectory(routed.id) });
+		},
+	});
+
+	// The "+" menu of the side panel (and its New tab view): Evolve next to Browser, Tasks and the rest, with the
+	// open command's shortcut. `when` is read on every render, so the Side menu switch takes effect at once.
+	try {
+		if (typeof ctx.AddMenuItem === "function") {
+			ctx.AddMenuItem({
+				menu: "session.panel",
+				id: "open",
+				order: 42,
+				title: t("panel.title"),
+				icon: "graduation-cap",
+				keybind: ctx.id + ".openPanel",
+				when: () => settings().sideMenu !== false,
+				opened: (sessionId) => layout != null && typeof layout.PanelState === "function" && layout.PanelState(PANEL, sessionId) !== "closed",
+				run: () => {
+					const routed = sessions.Routed();
+					openPanel(routed ? { sessionId: routed.id, directory: sessionDirectory(routed.id) } : {});
+				},
+			});
+		}
+	} catch (e) {
+		log("side menu unavailable: " + String(e));
+	}
 
 	try {
 		ctx.AddSettingsPage({

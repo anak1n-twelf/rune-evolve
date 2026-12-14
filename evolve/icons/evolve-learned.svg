@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">
+  <g>
+    <path d="M3 2.5C3.5 2.5 4.5 2.8 4.5 4L4.5 5.5V12C4.5 12.5 4.8 13.5 6 13.5M6 13.5C7.2 13.5 7.5 12.5 7.5 12V10.5H14.5V12C14.5 12.5 14.2 13.5 13 13.5H6ZM4.5 5.5H1.5V4C1.5 3.5 1.8 2.5 3 2.5M12.5 8.5V4.5C12.5 3.39543 11.6046 2.5 10.5 2.5H3" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>
+    <path d="M6.5 5.5H10.5M6.5 7.5H9" stroke-linecap="square" stroke-linejoin="round" stroke="currentColor"/>
+    <animateTransform attributeName="transform" type="translate" dur="1.6s" repeatCount="indefinite" values="0 0;0 -1;0 0" keyTimes="0;0.5;1"/>
+  </g>
+  <circle cx="13" cy="3" r="1" fill="currentColor">
+    <animate attributeName="r" dur="1.6s" repeatCount="indefinite" values="1;2;1" keyTimes="0;0.5;1"/>
+    <animate attributeName="opacity" dur="1.6s" repeatCount="indefinite" values="1;0.2;1" keyTimes="0;0.5;1"/>
+  </circle>
+</svg>

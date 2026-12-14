@@ -12,13 +12,15 @@ guardar. Las preferencias de aprobación explícitas que ya existían se conserv
 ## Cómo funciona
 
 1. Ejecuta **Evolve: revisar sesión actual** desde la paleta de comandos (o activa la revisión automática en
-   Ajustes › Evolve: una sesión se revisa cuando queda inactiva tras 15 o más llamadas de herramienta).
+   Ajustes › Evolve: una sesión se revisa cuando queda inactiva tras 15 o más llamadas de herramienta, o cuando dices
+   una regla o corriges al agente).
 2. Evolve bifurca la sesión en un revisor archivado y le envía un prompt autocontenido: sin herramientas, sin skills,
    sin lectura de archivos. El revisor responde un único bloque JSON con hechos que dijo el usuario (cada uno con una
    cita literal tuya) y como máximo un skill `evo-*` para crear o mejorar.
 3. La respuesta se valida (secretos, formatos, disparador, secciones, tamaños, evidencia que de verdad dijiste tú).
    Todo lo inválido se descarta en silencio.
-4. Un chip con un birrete en la cabecera de la sesión muestra las propuestas pendientes. **Aprobar** escribe:
+4. La píldora del compositor, el chip del birrete de la cabecera y el panel lateral (Ctrl+Alt+E) muestran las
+   propuestas pendientes. **Aprobar** escribe:
    - el skill en `<configuración de OpenCode>/skills/<id>/SKILL.md` (solo ids `evo-*`; un skill que Evolve no creó
      nunca se sobrescribe; la versión anterior se conserva en el Store para poder revertir);
    - los hechos en un bloque gestionado `<!-- evolve:memory -->` del `AGENTS.md` global (unos 2200 caracteres, el
@@ -53,7 +55,7 @@ borra nada, Activar lo devuelve) o conservar.
 **Todo se ajusta en Ajustes › Evolve.** Arriba, una cuadrícula de interruptores de **Funciones** activa o desactiva
 cada parte: revisión automática, memorias, lecciones (aprender de los errores), skills, memorias por proyecto
 (desactivado: solo se piden reglas generales), refuerzo de reglas repetidas, la guarda de rechazados recientemente,
-avisos de pérdida (memorias que no caben, cola llena) y mantenimiento de skills. Todas empiezan activadas salvo la
+avisos de pérdida (memorias que no caben, cola llena), mantenimiento de skills, el chip de la cabecera, la píldora del compositor y el menú lateral. Todas empiezan activadas salvo la
 revisión automática. Desactivar una solo detiene nuevas propuestas, avisos o paneles; no se borra nada de lo
 guardado. Debajo: cuántas llamadas de herramienta disparan una revisión automática (5–40, por defecto 15); el modo de
 aprobación; el tamaño del bloque de memorias (1200/2200/4000 caracteres); las sesiones antes de un skill nuevo (1–4,
