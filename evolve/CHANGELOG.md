@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-17
+
+- Declare `process` and `server-write` in `plugin.toml` so Rune 1.1.1's default-deny capability policy loads Evolve: `process` covers the guarded PowerShell/`sh` writers and platform probe, and `server-write` covers the review's mutating server requests (fork, prompt, model/agent, interrupt and archive). No other privileged capability is used.
+
 ## 0.3.0 — 2026-12-14
 
 - **Composer pill + side panel:** an Evolve pill sits above the composer, always with a number so the host never draws an empty capsule: muted with how many memories the session reads, highlighted with the count of news (a review running, proposals, unseen learned items or notices). Clicking it opens a 440px side panel for that session, which is also in the side panel's + menu (Ctrl+Alt+E).

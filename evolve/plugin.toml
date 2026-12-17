@@ -1,7 +1,7 @@
 #:schema ../plugin.schema.json
 id = "evolve"
 name = "Evolve"
-version = "0.3.0"
+version = "0.3.1"
 # 1.15: AddPanel and AddComposerPill join the 1.13 surface (session.header slots, AddPopover, AddCommand,
 # AddSettingsPage, Process); optional services (App, Console, Layout) are probed at runtime.
 contract = "1.15"
@@ -9,6 +9,8 @@ description = "A self-improvement loop for agents: a silent reviewer proposes me
 authors = ["anak1n-twelf"]
 license = "MIT"
 os = ["windows", "linux"]
+# Default-deny capability policy (Rune 1.1.1): Process and mutating Server.RequestAsync calls.
+capabilities = ["process", "server-write"]
 
 [[stores]]
 name = "evolve"
