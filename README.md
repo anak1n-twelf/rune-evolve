@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/anak1n-twelf/rune-evolve?label=release)](https://github.com/anak1n-twelf/rune-evolve/releases/latest)
-[![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-JS%20contract%201.15-6f42c1)](https://github.com/anomalyco/opencode-rune)
+[![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-JS%20contract%201.22-6f42c1)](https://github.com/anomalyco/opencode-rune)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux-2ea44f)](#requirements)
 
 **English** · **[Español](README.es.md)**
@@ -154,7 +154,7 @@ Details are in [SECURITY](SECURITY.md).
 ### Requirements
 
 - **Windows or Linux.**
-- **OpenCode Rune** with JavaScript plugins (contract 1.15 or later).
+- **OpenCode Rune** with JavaScript plugins (contract 1.22 or later).
 - The OpenCode config folder must exist (`%USERPROFILE%\.config\opencode` on Windows,
   `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` on Linux); Evolve does not create it.
 

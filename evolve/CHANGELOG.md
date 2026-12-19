@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.1 — 2026-12-18
+
+- **Composer strip switch:** Settings › Evolve › Features now includes a **Composer strip** switch (on by default) that hides the `composer.before` strip without unregistering the slot; turning it off or on takes effect at once. Stored preferences without the new key keep the strip visible. The grid now has 13 switches in four rows.
+
+## 0.4.0 — 2026-12-18
+
+- **Plugin contract 1.22** (`plugin.toml`; capabilities stay `process` and `server-write`, no new ones).
+- **Composer strip (`composer.before`):** when the composer's session has pending proposals, a compact strip shows "N proposals · Review" (opens the Evolve panel) and **Discard** (discards this session's pending proposals with the same rejection record as the popover); while a review of that session runs with nothing queued yet it shows "Evolve is reviewing this session…". Nothing shows otherwise, and `props.draft` is ignored (only the session id matters).
+- **Review menus:** "Evolve: review this session" in the composer's + menu (`composer.add`, session taken from `App.Route()`) and in every session row's context menu (`session.row`, reviewing that row's session without switching to it). Both share the palette command's checks (no session, reviewer fork, busy).
+- **Reviewer fork ownership:** `Sessions.SetOwner(forkId, { hideFromList: true, badge: "evolve" })` when the reviewer fork is created and `Sessions.SetOwner(forkId, null)` before it is archived, so it does not flash in the sidebar when a prompt unarchives it. All new contributions and service calls are guarded so a host that rejects them still loads the plugin.
+
 ## 0.3.1 — 2026-12-17
 
 - Declare `process` and `server-write` in `plugin.toml` so Rune 1.1.1's default-deny capability policy loads Evolve: `process` covers the guarded PowerShell/`sh` writers and platform probe, and `server-write` covers the review's mutating server requests (fork, prompt, model/agent, interrupt and archive). No other privileged capability is used.

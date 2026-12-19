@@ -78,15 +78,34 @@ function loadWindow(values, extra) {
 	let popover, settings, command, pill, panel;
 	const commands = {};
 	const slots = {};
+	const menuItems = {};
+	const owners = [];
 	const openedPanels = [];
 	// An extra Server keeps a custom RequestAsync (a test's fake server) but the default OnEvent still captures
 	// the plugin's handlers, unless the test brought its own OnEvent.
 	const extraServer = (extra && extra.Server) || {};
+	const extraSessions = (extra && extra.Sessions) || {};
+	const extraApp = (extra && extra.App) || {};
 	const restExtra = { ...(extra || {}) };
 	delete restExtra.Server;
+	delete restExtra.Sessions;
+	delete restExtra.App;
 	const services = {
 		Servers: { Current: () => "local" },
-		Sessions: { Get: () => ({}), Routed: () => ({ id: "s" }) },
+		App: {
+			// Follows the test's own Sessions.Routed unless the test supplies its own App.Route.
+			Route: () => {
+				const routed = typeof extraSessions.Routed === "function" ? extraSessions.Routed() : { id: "s" };
+				return { kind: "session", sessionId: routed && routed.id, directory: routed && routed.directory };
+			},
+			...extraApp,
+		},
+		Sessions: {
+			Get: () => ({}),
+			Routed: () => ({ id: "s" }),
+			SetOwner: (sessionId, spec) => owners.push({ sessionId, spec }),
+			...extraSessions,
+		},
 		Store: { Value: (name, fallback) => ({ ...signal, Get: () => name in values ? values[name] : fallback, Set: (raw) => { values[name] = raw; } }) },
 		I18n: { Changed: signal, T: (key, args) => key + JSON.stringify(args || {}) },
 		Toast: { Show: () => ({ Dismiss() {} }), Info() {} },
@@ -118,11 +137,13 @@ function loadWindow(values, extra) {
 		GetService: (name) => services[name], CreateSignal: () => signal, Disposing: signal,
 		AddSlot(spec) { if (spec && spec.id) slots[spec.id] = spec; }, AddCommand(spec) { commands[spec.id] = spec; if (spec.id === "review") command = spec; }, AddPopover(spec) { popover = spec; }, AddSettingsPage(spec) { settings = spec; },
 		AddComposerPill(spec) { pill = spec; }, AddPanel(spec) { panel = spec; },
+		AddMenuItem(spec) { if (spec && typeof spec.menu === "string") (menuItems[spec.menu] = menuItems[spec.menu] || []).push(spec); },
 	});
 	const view = { Memo: (_, version, build) => build() };
 	const texts = () => nodes.filter(({ name }) => name === "text" || name === "settingsRow").map(({ args }) => typeof args[0] === "string" ? args[0] : [args[0].title, args[0].description].join("\n")).join("\n");
 	const press = (key) => nodes.filter(({ name, args }) => name === "button" && args[0].key === key).pop().args[0].onPress();
-	return { render: () => { popover.render(view); settings.render(view); return texts(); }, press, run: () => commands.review.run(), command: (id) => commands[id], nodes, pill: () => pill, panel: () => panel, slot: (id) => slots[id], opened: () => openedPanels[openedPanels.length - 1], fileCalls, setRemoveSkillError: (err) => { removeSkillError = err; }, advanceTime: (ms) => { fakeNow = (fakeNow !== null ? fakeNow : Date.now()) + ms; }, emit: (type, data) => { const event = { type, serverId: "local", data }; for (const handler of eventHandlers) { if (type.startsWith(handler.prefix)) handler.callback(event); } } };
+	const menu = (name) => menuItems[name] || [];
+	return { render: () => { popover.render(view); settings.render(view); return texts(); }, press, run: () => commands.review.run(), command: (id) => commands[id], nodes, pill: () => pill, panel: () => panel, slot: (id) => slots[id], menu: (name) => menu(name), menuItem: (menuName, id) => menu(menuName).find((item) => item.id === id), owners: () => owners, opened: () => openedPanels[openedPanels.length - 1], fileCalls, setRemoveSkillError: (err) => { removeSkillError = err; }, advanceTime: (ms) => { fakeNow = (fakeNow !== null ? fakeNow : Date.now()) + ms; }, emit: (type, data) => { const event = { type, serverId: "local", data }; for (const handler of eventHandlers) { if (type.startsWith(handler.prefix)) handler.callback(event); } } };
 }
 
 test("an unreadable Store value is backed up before Evolve writes over it", () => {
@@ -228,18 +249,18 @@ const child = (nodes, ref) => nodes[ref - 1];
 test("settings show the feature switches in rows of four", () => {
 	const win = loadWindow({});
 	win.render();
-	const features = ["autoReview", "memories", "lessons", "skills", "projectMemories", "reinforce", "rejectedGuard", "lossWarnings", "headerChip", "composerPill", "sideMenu", "maintenance"];
+	const features = ["autoReview", "memories", "lessons", "skills", "projectMemories", "reinforce", "rejectedGuard", "lossWarnings", "headerChip", "composerPill", "composerBefore", "sideMenu", "maintenance"];
 	const switches = win.nodes.filter(({ name }) => name === "switch").map(({ args }) => args[0].key);
 	assert.deepEqual(switches, features);
 	const rows = win.nodes.filter(({ name, args }) => name === "row" && String(args[0].key).startsWith("features-"));
-	assert.equal(rows.length, 3);
+	assert.equal(rows.length, 4);
 	for (const row of rows) {
 		const cells = row.args[1].map((ref) => child(win.nodes, ref));
 		assert.equal(cells.length, 4);
 		assert.ok(cells.every((cell) => cell.name === "box" && cell.args[0].grow === 1 && cell.args[0].minW === 0));
 	}
 	const filled = rows.map((row) => row.args[1].filter((ref) => child(win.nodes, ref).args[1]).length);
-	assert.deepEqual(filled, [4, 4, 4]);
+	assert.deepEqual(filled, [4, 4, 4, 1]);
 	// Each switch sits in a settings row whose id search can reveal.
 	const ids = win.nodes.filter(({ name }) => name === "settingsRow").map(({ args }) => args[0].id);
 	for (const key of features) assert.ok(ids.includes(key), key);
@@ -1254,4 +1275,150 @@ test("a bot-delivered rule neither triggers a review nor serves as evidence", as
 	await win.run();
 	assert.equal(forks(), 1);
 	assert.equal(model.loadState(values.evolve).queue.length, 0);
+});
+
+test("composer.before shows the session's pending proposals with Review and Discard, and a running review alone", async () => {
+	const state = model.emptyState();
+	state.queue = [
+		{ id: "p1", sessionId: "s1", sessionTitle: "Chat uno", proposal: { memories: [{ topic: "package-manager", text: "Always use pnpm", evidence: "always use pnpm" }], lessons: [] } },
+		{ id: "p2", sessionId: "s1", sessionTitle: "Chat uno", proposal: { memories: [{ topic: "indentation", text: "Use tabs", evidence: "use tabs" }], lessons: [] } },
+		{ id: "p3", sessionId: "s2", sessionTitle: "Chat dos", proposal: { memories: [{ topic: "brevity", text: "Keep it short", evidence: "keep it short" }], lessons: [] } },
+	];
+	const values = { evolve: model.saveState(state), prefs: { ...model.DEFAULT_PREFS } };
+	const win = loadWindow(values);
+	const view = { Memo: (_, __, build) => build() };
+	const strip = win.slot("composerBefore");
+	assert.ok(strip, "composer.before slot registered");
+	assert.equal(strip.at, "composer.before");
+	assert.equal(strip.render(view, { sessionId: "s3" }), undefined, "nothing for a session with no proposals");
+	assert.equal(strip.render(view, { draft: true }), undefined, "nothing without a session");
+	// props.draft is ignored: the same session still shows its strip on a draft-rendered composer.
+	assert.ok(strip.render(view, { sessionId: "s1", draft: true }) !== undefined);
+	const reviewButton = win.nodes.filter(({ name, args }) => name === "button" && args[0].key === "evolve-composer-review-s1").pop();
+	assert.ok(reviewButton, "review button");
+	assert.match(reviewButton.args[0].text, /composer\.review\{"count":2\}/);
+	const discardButton = win.nodes.filter(({ name, args }) => name === "button" && args[0].key === "evolve-composer-discard-s1").pop();
+	assert.ok(discardButton, "discard button");
+	assert.match(discardButton.args[0].text, /action\.discard/);
+	reviewButton.args[0].onPress();
+	assert.equal(win.opened().id, "evolve");
+	assert.equal(win.opened().opts.sessionId, "s1");
+	// Discard drops only this session's pending proposals and records them as rejected like the popover does.
+	discardButton.args[0].onPress();
+	const after = model.loadState(values.evolve);
+	assert.deepEqual(after.queue.map((entry) => entry.id), ["p3"]);
+	assert.ok(after.rejected.length >= 1);
+	assert.equal(strip.render(view, { sessionId: "s1" }), undefined, "strip disappears once nothing is pending");
+	// Only the busy review is left: the strip says it is reviewing and offers no Discard.
+	let releaseHistory;
+	const history = new Promise((resolve) => { releaseHistory = resolve; });
+	const busy = loadWindow({ prefs: { ...model.DEFAULT_PREFS } }, {
+		Sessions: { Get: () => ({}), Routed: () => ({ id: "s1" }) },
+		Server: {
+			OnEvent: () => ({ Connect() {} }), EncodeUri: encodeURIComponent,
+			async RequestAsync(method, path) {
+				if (path.includes("limit=100&")) {
+					await history;
+					return { ok: true, json: [{ type: "user", text: "Import this table" }] };
+				}
+				if (path.includes("limit=10&")) return { ok: true, json: [{ id: "3", type: "idle" }] };
+				if (path.includes("limit=1&")) return { ok: true, json: [{ id: "1" }] };
+				return { ok: true, json: { id: "fork-1" } };
+			},
+		},
+	});
+	const running = busy.run();
+	assert.ok(busy.slot("composerBefore").render(view, { sessionId: "s1" }) !== undefined);
+	const busyButton = busy.nodes.filter(({ name, args }) => name === "button" && args[0].key === "evolve-composer-review-s1").pop();
+	assert.ok(busyButton, "reviewing button");
+	assert.match(busyButton.args[0].text, /composer\.reviewing/);
+	assert.equal(busy.nodes.some(({ name, args }) => name === "button" && args[0].key === "evolve-composer-discard-s1"), false, "no discard while only reviewing");
+	releaseHistory();
+	await running;
+	assert.equal(busy.slot("composerBefore").render(view, { sessionId: "s1" }), undefined, "nothing once the review ends");
+});
+
+test("composerBefore pref defaults on, hides the composer.before strip when off, and follows its switch", () => {
+	const state = model.emptyState();
+	state.queue = [
+		{ id: "p1", sessionId: "s1", sessionTitle: "Chat uno", proposal: { memories: [{ topic: "package-manager", text: "Always use pnpm", evidence: "always use pnpm" }], lessons: [] } },
+	];
+	const view = { Memo: (_, __, build) => build() };
+	// Stored prefs without the new key still show the strip.
+	const legacy = loadWindow({ evolve: model.saveState(state), prefs: { autoReview: false } });
+	assert.ok(legacy.slot("composerBefore").render(view, { sessionId: "s1" }) !== undefined, "visible by default");
+	const off = loadWindow({ evolve: model.saveState(state), prefs: { ...model.DEFAULT_PREFS, composerBefore: false } });
+	assert.equal(off.slot("composerBefore").render(view, { sessionId: "s1" }), undefined, "hidden when switched off");
+	// Flipping the switch in Settings hides the strip at once, without a reload.
+	const values = { evolve: model.saveState(state), prefs: { ...model.DEFAULT_PREFS } };
+	const live = loadWindow(values);
+	live.render();
+	const sw = live.nodes.filter(({ name, args }) => name === "switch" && args[0].key === "composerBefore").pop();
+	assert.ok(sw, "composerBefore switch on the settings page");
+	assert.ok(live.slot("composerBefore").render(view, { sessionId: "s1" }) !== undefined);
+	sw.args[0].onChange({ checked: false });
+	assert.equal(values.prefs.composerBefore, false);
+	assert.equal(live.slot("composerBefore").render(view, { sessionId: "s1" }), undefined, "hidden right after turning it off");
+});
+
+test("composer.add and session.row review menus use App.Route() and the row's session, and the reviewer fork is owned until archived", async () => {
+	const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
+	const events = [];
+	const prefs = { ...model.DEFAULT_PREFS };
+	const makeWin = (routedId) => loadWindow({ prefs }, {
+		App: { Route: () => ({ kind: "session", sessionId: "from-route", directory: "/work/repo" }) },
+		Sessions: {
+			Get: () => ({ id: "from-route", title: "Chat", directory: "/work/repo" }),
+			Routed: () => ({ id: routedId }),
+			SetOwner: (sessionId, spec) => events.push({ owner: sessionId, spec }),
+		},
+		Server: {
+			EncodeUri: encodeURIComponent,
+			async RequestAsync(method, path, body) {
+				events.push({ method, path, body });
+				let json = {};
+				if (path.endsWith("/fork")) json = { id: "fork-1" };
+				else if (path.includes("limit=100&")) json = [{ type: "user", text: "Import this table" }];
+				else if (path.includes("limit=1&")) json = [{ id: "1" }];
+				else if (path.includes("limit=10&")) json = [{ id: "3", type: "idle" }, { id: "2", type: "assistant", text: "nothing" }];
+				return { ok: true, json };
+			},
+		},
+	});
+	const first = makeWin("other-session");
+	const composerItem = first.menuItem("composer.add", "reviewComposer");
+	assert.ok(composerItem, "composer.add item registered");
+	assert.match(composerItem.title, /menu\.review/);
+	const rowItem = first.menuItem("session.row", "reviewSessionRow");
+	assert.ok(rowItem, "session.row item registered");
+	assert.equal(rowItem.title, composerItem.title);
+	// composer.add takes the session from App.Route(), not from Sessions.Routed().
+	composerItem.run();
+	await flush();
+	const forkCall = events.find((e) => e.method === "POST" && e.path.endsWith("/fork"));
+	assert.ok(forkCall);
+	assert.ok(forkCall.path.includes("/session/from-route/fork"));
+	// The fork is owned when created (hidden with the evolve badge) and the mark is cleared before the last archive.
+	const created = events.findIndex((e) => e.owner === "fork-1" && e.spec && e.spec.hideFromList === true && e.spec.badge === "evolve");
+	let cleared = -1;
+	for (let i = events.length - 1; i >= 0; i--) {
+		if (events[i].owner === "fork-1" && events[i].spec === null) {
+			cleared = i;
+			break;
+		}
+	}
+	assert.ok(created >= 0, "SetOwner with hideFromList and badge when the fork is created");
+	assert.ok(cleared > created, "SetOwner(null) clears the mark before archiving");
+	const archiveCalls = events.map((e, i) => ({ e, i })).filter(({ e }) => e.method === "PATCH" && e.path.includes("/session/fork-1") && e.body && e.body.archived === true);
+	assert.ok(archiveCalls.length >= 1);
+	assert.ok(created < archiveCalls[0].i, "mark set before the fork is first archived");
+	assert.ok(cleared < archiveCalls[archiveCalls.length - 1].i, "mark cleared before the final archive");
+	// Another window: session.row reviews the row's own session without switching to it (App.Route is a third one).
+	events.length = 0;
+	const second = makeWin("other-session");
+	second.menuItem("session.row", "reviewSessionRow").run("row-session");
+	await flush();
+	const rowFork = events.find((e) => e.method === "POST" && e.path.endsWith("/fork"));
+	assert.ok(rowFork);
+	assert.ok(rowFork.path.includes("/session/row-session/fork"));
 });

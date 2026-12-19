@@ -586,6 +586,12 @@ test("headerChip pref defaults on and honors an explicit off", () => {
 	assert.equal(M.prefs({ headerChip: "yes" }).headerChip, true);
 });
 
+test("composerBefore pref defaults on and honors an explicit off", () => {
+	assert.equal(M.prefs({}).composerBefore, true);
+	assert.equal(M.prefs({ composerBefore: false }).composerBefore, false);
+	assert.equal(M.prefs({ composerBefore: "yes" }).composerBefore, true);
+});
+
 test("skillSummary joins the full description with the first procedure lines", () => {
 	assert.equal(M.skillSummary(skill),
 		skill.description + "\n\n1. Inspect the header.\n2. Select the delimiter.");

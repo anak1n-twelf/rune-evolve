@@ -53,8 +53,9 @@ module.exports = plugin.defineWindow((ctx) => {
 		layout = undefined;
 	}
 
+	let app;
 	try {
-		const app = ctx.GetService("App");
+		app = ctx.GetService("App");
 		files.setPlatform(app != null ? app.Platform : undefined);
 	} catch (e) {
 		// No App service: the PowerShell probe decides.
@@ -221,6 +222,18 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 	}
 
+	// Marks a reviewer fork as owned by Evolve (hidden from the sidebar list with an "evolve" badge) or clears the
+	// mark with null. Guarded: an older host without Sessions.SetOwner still runs reviews.
+	function setOwner(sessionId, spec) {
+		try {
+			if (sessions != null && typeof sessions.SetOwner === "function") {
+				sessions.SetOwner(sessionId, spec);
+			}
+		} catch (e) {
+			log("set owner: " + String(e));
+		}
+	}
+
 	// Reviewer forks left behind on a server the user switched away from mid-review: requests only reach the active
 	// server, so they are stopped and archived the next time that server is active and a review starts.
 	const orphans = {};
@@ -231,6 +244,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		const failed = [];
 		for (const forkId of list) {
 			await request("POST", `/api/session/${enc(forkId)}/interrupt`);
+			setOwner(forkId, null);
 			const [, err] = await request("PATCH", `/api/session/${enc(forkId)}`, { archived: true });
 			if (err) {
 				log("archive orphan: " + err);
@@ -395,6 +409,8 @@ module.exports = plugin.defineWindow((ctx) => {
 			forkId = fork.id;
 			reviewers[forkId] = true;
 			setState(model.addReviewer(getState(), forkId));
+			// Own the fork so it stays out of the sidebar list with an "evolve" badge until it is archived below.
+			setOwner(forkId, { hideFromList: true, badge: "evolve" });
 			const parentTitle = info && typeof info.title === "string" && info.title !== "" ? info.title : t("session.untitled");
 			// The fork inherits the parent's metadata (a side chat's `sidechat` key would make it show up as a side
 			// chat): clear every inherited key and keep only Evolve's.
@@ -508,6 +524,8 @@ module.exports = plugin.defineWindow((ctx) => {
 			if (busy) busy.Dismiss();
 			// The server unarchives a session on a prompt: put the reviewer back out of the list, on its own server.
 			if (forkId && !disposed && serverKey() === key) {
+				// Clear the ownership mark before archiving so the archived fork is not left owned by Evolve.
+				setOwner(forkId, null);
 				const [, archiveErr] = await request("PATCH", `/api/session/${enc(forkId)}`, { archived: true });
 				if (archiveErr) log("archive: " + archiveErr);
 			} else if (forkId && !disposed) {
@@ -980,6 +998,39 @@ module.exports = plugin.defineWindow((ctx) => {
 		const entry = getState().queue.find((item) => item.id === entryId);
 		const now = Date.now();
 		setState(model.addRejected(model.removeProposal(getState(), entryId), model.rejectionsFromEntry(entry, now, "discard"), now));
+	}
+
+	// Discards every pending proposal of one session with the same rejection record as discarding one.
+	function discardSession(sessionId) {
+		const ids = getState().queue.filter((entry) => entry.sessionId === sessionId).map((entry) => entry.id);
+		for (const id of ids) discard(id);
+	}
+
+	// The session of the composer: App.Route() on 1.22, falling back to Sessions.Routed() without it.
+	function routedSessionId() {
+		try {
+			if (app != null && typeof app.Route === "function") {
+				const route = app.Route();
+				return isTable(route) && typeof route.sessionId === "string" && route.sessionId !== "" ? route.sessionId : undefined;
+			}
+		} catch (e) {
+			log("route: " + String(e));
+		}
+		const routed = sessions.Routed();
+		return routed && typeof routed.id === "string" ? routed.id : undefined;
+	}
+
+	// The checks shared by the palette command and the two review menus (composer + menu and session row menu).
+	async function manualReview(sessionId) {
+		if (typeof sessionId !== "string" || sessionId === "") {
+			toast.Info(t("toast.noSession"));
+			return;
+		}
+		if (isReviewer(sessionId)) {
+			toast.Info(t("toast.isReviewer"));
+			return;
+		}
+		await review(sessionId, "manual");
 	}
 
 	// Phase 1: automatic review ---------------------------------------------------------------------------------------
@@ -1619,6 +1670,46 @@ module.exports = plugin.defineWindow((ctx) => {
 		]);
 	}
 
+	// Composer band (composer.before): a compact strip above the composer when the composer's session has pending
+	// proposals or a review running. With proposals it shows "N proposals · Review" (opens the panel) and Discard
+	// (same rejection record as the popover); while only a review runs it shows "Reviewing..." and opens the panel.
+	// Nothing when there is nothing or the Composer strip switch is off, and props.draft is ignored: only the session
+	// id matters.
+	function renderComposerBefore(view, props) {
+		if (!isTable(props)) return undefined;
+		const sessionId = props.sessionId;
+		if (typeof sessionId !== "string" || sessionId === "") return undefined;
+		const state = getState();
+		const _ = stateValue.Version() + changed.Version() + prefs.Version();
+		// The Composer strip switch turns the band off without unregistering the slot.
+		if (settings().composerBefore === false) return undefined;
+		const mine = state.queue.filter((entry) => entry.sessionId === sessionId).length;
+		const busy = running[sessionId] === true;
+		if (mine === 0 && !busy) return undefined;
+		const children = [
+			ui.icon(busy ? "evolve-working" : "graduation-cap", { key: "composer-before-icon", color: "icon-weak", shrink: false }),
+			ui.button({
+				key: "evolve-composer-review-" + sessionId,
+				text: mine > 0 ? t("composer.review", { count: mine }) : t("composer.reviewing"),
+				variant: "ghost-muted",
+				size: "small",
+				shrink: false,
+				onPress: () => openPanel({ sessionId, directory: sessionDirectory(sessionId) }),
+			}),
+		];
+		if (mine > 0) {
+			children.push(ui.button({
+				key: "evolve-composer-discard-" + sessionId,
+				text: t("action.discard"),
+				variant: "ghost-muted",
+				size: "small",
+				shrink: false,
+				onPress: () => discardSession(sessionId),
+			}));
+		}
+		return ui.row({ key: "evolve-composer-before", gap: 6, align: "center" }, children);
+	}
+
 	const PANEL = "evolve";
 	// directory -> resolved project root ("" when the folder has none), filled async by resolveProject.
 	const projectCache = new Map();
@@ -2084,7 +2175,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	// The feature switches at the top of Settings › Evolve, in this order, FEATURE_COLUMNS to a row.
-	const FEATURES = ["autoReview", "memories", "lessons", "skills", "projectMemories", "reinforce", "rejectedGuard", "lossWarnings", "headerChip", "composerPill", "sideMenu", "maintenance"];
+	const FEATURES = ["autoReview", "memories", "lessons", "skills", "projectMemories", "reinforce", "rejectedGuard", "lossWarnings", "headerChip", "composerPill", "composerBefore", "sideMenu", "maintenance"];
 	const FEATURE_COLUMNS = 4;
 
 	// A settings row with a switch for a boolean pref.
@@ -2332,6 +2423,13 @@ module.exports = plugin.defineWindow((ctx) => {
 	// Contributions ---------------------------------------------------------------------------------------------------
 
 	ctx.AddSlot({ id: "chip", at: "session.header", order: -30, render: renderChip });
+	try {
+		if (typeof ctx.AddSlot === "function") {
+			ctx.AddSlot({ id: "composerBefore", at: "composer.before", order: 10, render: renderComposerBefore });
+		}
+	} catch (e) {
+		log("composer.before slot unavailable: " + String(e));
+	}
 	ctx.AddPopover({ id: "queue", title: t("popover.title"), width: 400, render: renderPopover });
 	try {
 		if (typeof ctx.AddComposerPill === "function") {
@@ -2366,16 +2464,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		section: "session",
 		requiresSession: true,
 		run: async () => {
-			const routed = sessions.Routed();
-			if (!routed) {
-				toast.Info(t("toast.noSession"));
-				return;
-			}
-			if (isReviewer(routed.id)) {
-				toast.Info(t("toast.isReviewer"));
-				return;
-			}
-			await review(routed.id, "manual");
+			await manualReview(routedSessionId());
 		},
 	});
 
@@ -2418,6 +2507,53 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 	} catch (e) {
 		log("side menu unavailable: " + String(e));
+	}
+
+	// Review menus: the composer's "+" menu takes the session from App.Route(); a session row's menu receives its
+	// own session id, so it can review a session without switching to it. Both guard the host contribution.
+	function runReviewLater(sessionId) {
+		if (typeof task !== "undefined" && task && typeof task.spawn === "function") {
+			task.spawn(async () => {
+				await manualReview(sessionId);
+			});
+			return;
+		}
+		const started = manualReview(sessionId);
+		if (started && typeof started.catch === "function") {
+			started.catch((e) => log("review: " + String(e)));
+		}
+	}
+	try {
+		if (typeof ctx.AddMenuItem === "function") {
+			ctx.AddMenuItem({
+				menu: "composer.add",
+				id: "reviewComposer",
+				order: 42,
+				title: t("menu.review"),
+				icon: "graduation-cap",
+				run: () => {
+					runReviewLater(routedSessionId());
+				},
+			});
+		}
+	} catch (e) {
+		log("composer add menu unavailable: " + String(e));
+	}
+	try {
+		if (typeof ctx.AddMenuItem === "function") {
+			ctx.AddMenuItem({
+				menu: "session.row",
+				id: "reviewSessionRow",
+				order: 42,
+				title: t("menu.review"),
+				icon: "graduation-cap",
+				run: (sessionId) => {
+					runReviewLater(sessionId);
+				},
+			});
+		}
+	} catch (e) {
+		log("session row menu unavailable: " + String(e));
 	}
 
 	try {

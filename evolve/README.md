@@ -4,6 +4,7 @@ English · [Español](README.es.md)
 
 A self-improvement loop for OpenCode Rune agents, in the style of Hermes Agent: persistent memory and procedural
 skills that the agent proposes from its own experience. New installations ask before saving. Existing explicit approval preferences are preserved.
+Requires OpenCode Rune plugin contract 1.22 or newer.
 
 > **Before reviewing a session**
 > The review provider receives the full conversation. If your chosen models fail, Evolve can try free models from other providers and finally your session model, which may incur charges. Choose **Session model** to stay with that model. Automatic reviews are off by default. [Privacy details](PRIVACY.md)
@@ -25,6 +26,14 @@ skills that the agent proposes from its own experience. New installations ask be
    - the facts to a managed `<!-- evolve:memory -->` block of the global `AGENTS.md` (about 2200 characters, the
      rest of the file untouched, a backup next to it).
    If a folder cannot be resolved safely, the item stays in Evolve's Store and the popover says so.
+
+**Composer strip and menus.** While the session has pending proposals (or a review of it is running), a compact strip
+above the composer shows the proposal count with **Review** (opens the Evolve panel) and **Discard** (drops this
+session's pending proposals with the same rejection record as the popover). Its switch in Settings › Evolve › Features
+("Composer strip", on by default) hides it. **Evolve: review this session** is also in
+the composer's + menu (using the route's current session) and in each session row's context menu (reviewing that
+session without switching to it). The reviewer fork is marked as Evolve-owned and hidden from the sidebar list with
+an "evolve" badge while it runs; that mark is cleared before it is archived.
 
 **Lessons from errors come first.** The reviewer looks for tool calls that failed or got stuck and were solved later
 in the session, and saves what fails and what works instead (both the failure and a later successful result must be quoted). They
@@ -49,7 +58,7 @@ disabled (its SKILL.md is renamed, nothing is deleted, Enable brings it back) or
 **Everything is adjustable in Settings › Evolve.** At the top, a grid of **Features** switches turns each part on or
 off: automatic review, memories, lessons (learn from errors), skills, memories by project (off: only general rules are
 requested), reinforcement of restated rules, the rejected-recently guard, loss warnings (memories that do not fit,
-a full queue), skill maintenance, the header chip, the composer pill and the side menu. All start on except automatic review. Turning one off only stops new proposals,
+a full queue), skill maintenance, the header chip, the composer pill, the composer strip and the side menu. All start on except automatic review. Turning one off only stops new proposals,
 warnings or panels; nothing stored is deleted. Below: how many tool calls trigger an automatic review (5–40, default
 15); approval mode; memory block size (1200/2200/4000 characters); sessions before a new skill (1–4, default 2); days
 before a skill counts as unused (14/30/60/90, default 30); and a reset to defaults that keeps everything learned.

@@ -5,6 +5,7 @@
 Un bucle de automejora para agentes de OpenCode Rune, al estilo de Hermes Agent: memoria persistente y skills
 procedimentales que el agente propone a partir de su propia experiencia. Las instalaciones nuevas preguntan antes de
 guardar. Las preferencias de aprobación explícitas que ya existían se conservan.
+Requiere el contrato de plugins de OpenCode Rune 1.22 o superior.
 
 > **Antes de revisar una sesión**
 > El proveedor del revisor recibe la conversación completa. Si fallan los modelos elegidos, Evolve puede probar modelos gratuitos de otros proveedores y finalmente el de tu sesión, que puede generar cargos. Elige **Modelo de la sesión** para usar solo ese modelo. La revisión automática está desactivada por defecto. [Privacidad](PRIVACY.md)
@@ -27,6 +28,15 @@ guardar. Las preferencias de aprobación explícitas que ya existían se conserv
      resto del archivo intacto, con una copia de seguridad al lado).
    Si una carpeta no se puede resolver con seguridad, el elemento se queda en el Store de Evolve y el popover lo
    indica.
+
+**Franja del compositor y menús.** Mientras la sesión tiene propuestas pendientes (o una revisión suya está en marcha),
+una franja compacta encima del compositor muestra el número de propuestas con **Revisar** (abre el panel de Evolve) y
+**Descartar** (elimina las propuestas pendientes de esta sesión con el mismo registro de rechazo que el popover).
+Su interruptor en Ajustes › Evolve › Funciones («Franja composer», activado por defecto) la oculta.
+**Evolve: revisar esta sesión** está también en el menú + del compositor (usa la sesión de la ruta actual) y en el menú
+contextual de cada fila de sesión (revisa esa sesión sin cambiar a ella). El fork revisor se marca como propiedad de
+Evolve y queda oculto en la lista lateral con la insignia «evolve» mientras se ejecuta; esa marca se limpia antes de
+archivarlo.
 
 **Primero, las lecciones de los errores.** El revisor busca llamadas de herramienta que fallaron o se atascaron y se
 resolvieron más tarde en la sesión, y guarda lo que falla y lo que funciona en su lugar (hay que citar tanto el
@@ -55,7 +65,7 @@ borra nada, Activar lo devuelve) o conservar.
 **Todo se ajusta en Ajustes › Evolve.** Arriba, una cuadrícula de interruptores de **Funciones** activa o desactiva
 cada parte: revisión automática, memorias, lecciones (aprender de los errores), skills, memorias por proyecto
 (desactivado: solo se piden reglas generales), refuerzo de reglas repetidas, la guarda de rechazados recientemente,
-avisos de pérdida (memorias que no caben, cola llena), mantenimiento de skills, el chip de la cabecera, la píldora del compositor y el menú lateral. Todas empiezan activadas salvo la
+avisos de pérdida (memorias que no caben, cola llena), mantenimiento de skills, el chip de la cabecera, la píldora del compositor, la franja del compositor y el menú lateral. Todas empiezan activadas salvo la
 revisión automática. Desactivar una solo detiene nuevas propuestas, avisos o paneles; no se borra nada de lo
 guardado. Debajo: cuántas llamadas de herramienta disparan una revisión automática (5–40, por defecto 15); el modo de
 aprobación; el tamaño del bloque de memorias (1200/2200/4000 caracteres); las sesiones antes de un skill nuevo (1–4,

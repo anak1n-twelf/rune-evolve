@@ -78,6 +78,7 @@ M.DEFAULT_PREFS = {
 	maintenance: true,
 	headerChip: true,
 	composerPill: true,
+	composerBefore: true,
 	sideMenu: true,
 	// The model the reviewer fork runs on and two fallbacks, each null (not set) or { providerId, modelId }. The fork
 	// otherwise runs on the parent session's model, which may be a paid plan the user does not want spent on reviews.
@@ -107,7 +108,7 @@ M.modelRef = function modelRef(value, allowSession) {
 };
 
 // The on/off prefs; anything else stored under these keys falls back to the default.
-M.BOOLEAN_PREFS = ["autoReview", "lessons", "skills", "projectMemories", "memories", "reinforce", "rejectedGuard", "lossWarnings", "maintenance", "headerChip", "composerPill", "sideMenu"];
+M.BOOLEAN_PREFS = ["autoReview", "lessons", "skills", "projectMemories", "memories", "reinforce", "rejectedGuard", "lossWarnings", "maintenance", "headerChip", "composerPill", "composerBefore", "sideMenu"];
 
 M.prefs = function prefs(value) {
 	const raw = value !== null && typeof value === "object" ? value : {};
