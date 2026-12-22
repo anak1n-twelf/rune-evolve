@@ -51,9 +51,9 @@ const WIN_BASE = "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [
 	+ "function Swap($p, $bytes) { $dir = Split-Path -Parent $p; if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Force -Path $dir) }; "
 	+ "$tmp = $p + '.evolve-tmp'; if (Test-Path -LiteralPath $tmp) { Remove-Item -Force -LiteralPath $tmp }; [IO.File]::WriteAllBytes($tmp, $bytes); "
 	+ "if (Test-Path -LiteralPath $p) { [IO.File]::Replace($tmp, $p, [NullString]::Value) } else { [IO.File]::Move($tmp, $p) } }; "
-	+ "function Hashes($root) { $h = [ordered]@{}; if (Test-Path -LiteralPath $root) { $rp = [IO.Path]::GetFullPath($root).TrimEnd('\\') + '\\'; "
+	+ "function Hashes($root) { $h = [ordered]@{}; $sha = [Security.Cryptography.SHA256]::Create(); if (Test-Path -LiteralPath $root) { $rp = [IO.Path]::GetFullPath($root).TrimEnd('\\') + '\\'; "
 	+ "Get-ChildItem -LiteralPath $root -Recurse -File -Force | Where-Object { $_.Name -notlike '*.evolve-tmp' } | Sort-Object FullName | ForEach-Object { "
-	+ "$h[$_.FullName.Substring($rp.Length).Replace('\\', '/')] = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash } }; "
+	+ "$h[$_.FullName.Substring($rp.Length).Replace('\\', '/')] = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($_.FullName))).Replace('-', '') } }; "
 	+ "if ($h.Count -eq 0) { return '{}' }; return ($h | ConvertTo-Json -Compress) }; ";
 
 const WIN = {
