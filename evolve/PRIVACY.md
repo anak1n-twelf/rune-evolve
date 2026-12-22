@@ -7,46 +7,44 @@ network request of its own: everything goes through the OpenCode server that Run
 
 | What | Where it goes | When |
 |---|---|---|
-| The conversation of the session being reviewed | The model provider of the **review model** | Only when a review runs |
+| The conversation of the session being reviewed | The model provider of the review model | Only when a review runs |
+| The skill files the reviewer reads | The same provider | During that review |
+| The list of skills (names, descriptions, sizes, use counts) and the skills the curator reads | The review model's provider, or the server's default model if none is chosen | During a curator pass |
 
-A review forks the session. The fork carries the whole conversation of the original session, and Evolve sends it
-a prompt with the user's messages, a trace of the tool calls and the already-known memories, lessons and skills.
-The fork runs on the model you chose as **Analysis model**, or on one of its two fallbacks, or on another free
-model of the catalog, or, only as a last resort, on the session's own model. **That model's provider receives the
-conversation.** If you pick a free model of a provider other than the one you normally use, you are sharing the
-conversation with that provider, under its terms. Choose the review model with that in mind, and keep automatic
-review off if you do not want sessions to be reviewed without you asking.
+A review forks the session. The fork carries the whole conversation of the original session and runs on the
+session's own model, unless you picked a **Review model** in Settings › Evolve. **That model's provider receives
+the conversation and the skills the reviewer opens.** If you pick a model from a provider other than the one you
+normally use, you share the conversation with that provider, under its terms. Turn automatic review off if you
+do not want sessions reviewed without you asking.
 
-The reviewer fork stays in OpenCode's own session list as an archived session.
-
-What the model provider does with the conversation is governed by that provider's own privacy policy.
+The reviewer fork stays in OpenCode's session list as an archived session.
 
 ## Stored on your computer
 
-- **Rune's plugin store** (the Store keys of this plugin):
-  - `evolve`: the whole state, as one JSON value: memories (with the user quote that justified each), lessons
-    (with the quoted error, fix and result), the queue of pending proposals, skill records (the current SKILL.md
-    and the previous version kept for Undo, last use, use count), the patterns seen across sessions, per-session
-    counts, the list of what was learned, notices, the ids of reviewer sessions, and the rejected list (kind,
-    topic, text or skill pattern and description, destination and a count; never quotes or skill bodies),
-    which is kept for 30 days and at most 50 items.
+- **Rune's plugin store**:
+  - `state`: per-session counters (tool calls, failures, corrections, skills loaded, call ids already counted),
+    the last tool calls' names with a short summary of their input (a command, a file name; anything that looks
+    like a key is replaced by "[redacted]"), up to six failures per session with their error line, cleared at each
+    review, skill use counts and when Evolve first saw each skill, the names of skills Evolve created, the
+    curator's last run, the last 30 reviews and curator passes that changed something (file paths, line counts,
+    the summary, archived skills, the parent session's id and title), totals, and the ids of reviewer sessions.
   - `prefs`: your settings.
-  - `evolve.corrupt-backup` and `evolve.corrupt-backup.<timestamp>`: a copy of the `evolve` value, made only if it
-    could not be read, before Evolve starts empty.
-- **`AGENTS.md`**: the managed `<!-- evolve:memory -->` block, in the global file in the OpenCode config folder
-  (`%USERPROFILE%\.config\opencode` on Windows, `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` on Linux) and, for
-  project memories, in the `AGENTS.md` at the project root. A project's file is part of its repository.
-- **`AGENTS.md.evolve-backup`**: next to the global `AGENTS.md`, the file as it was before the last write. None is
-  left in projects.
-- **`skills/evo-*/SKILL.md`**: the skills you approved, in the same config folder (`SKILL.md.evolve-off` while
-  disabled).
+  - `evolve`: Evolve 0.x's state, if you used it. 1.x never reads or writes it.
+- **`<config>/agents/evolve.md`**: the reviewer's agent, with the path of your skills folder in its permissions.
+- **`<config>/skills/`**: the skills the reviewer edits or creates. They are ordinary OpenCode skills.
+- **`<data>/runs/<id>/before/`**: a copy of the skills folder taken before each review, kept while that review is
+  in the panel so Undo can put files back (the 30 most recent), and deleted at once when a review changes nothing.
+  - **`<data>/archive/<name>-<n>/`**: skills the curator archived, whole, until you restore or delete them.
+
+`<data>` is `%USERPROFILE%\.local\share\opencode\evolve` on Windows and
+  `${XDG_DATA_HOME:-$HOME/.local/share}/opencode/evolve` on Linux.
+
+`<config>` is `%USERPROFILE%\.config\opencode` on Windows and `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` on Linux.
 
 ## Removing it
 
-- **Undo** on an item in the header chip puts back what was there before, or deletes a skill Evolve created.
-- **Settings › Evolve › Rejected recently › Forget rejections** clears the rejected list and nothing else.
-- **Settings › Evolve › Skill maintenance** disables a skill (its `SKILL.md` is renamed, nothing is deleted).
-- To remove memories by hand, delete the block between `<!-- evolve:memory -->` and `<!-- /evolve:memory -->` in
-  the `AGENTS.md`, and delete any `skills/evo-*` folder you do not want.
-- **Uninstall**: delete the `evolve` plugin folder and reload. Rune's plugin store, the `AGENTS.md` blocks and the
-  `evo-*` skills are files and values outside the folder, so remove them as above if you want them gone.
+- **Undo** in the panel puts a file back as it was before that review.
+- **Locked skills** (Settings › Evolve) keep the reviewer and the curator away from a skill.
+- **Restore** in the panel moves an archived skill back. Turn the weekly curator off in Settings › Evolve.
+- **Uninstall**: delete the `evolve` plugin folder and reload, then delete `<config>/agents/evolve.md` and
+  `<data>` if you want them gone. The skills stay: they are yours.

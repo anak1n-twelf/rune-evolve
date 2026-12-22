@@ -1,136 +1,122 @@
-[English](README.md) · Español
-
 # Evolve
 
-Un bucle de automejora para agentes de OpenCode Rune, al estilo de Hermes Agent: memoria persistente y skills
-procedimentales que el agente propone a partir de su propia experiencia. Las instalaciones nuevas preguntan antes de
-guardar. Las preferencias de aprobación explícitas que ya existían se conservan.
-Requiere el contrato de plugins de OpenCode Rune 1.22 o superior.
+[English](README.md)
 
-> **Antes de revisar una sesión**
-> El proveedor del revisor recibe la conversación completa. Si fallan los modelos elegidos, Evolve puede probar modelos gratuitos de otros proveedores y finalmente el de tu sesión, que puede generar cargos. Elige **Modelo de la sesión** para usar solo ese modelo. La revisión automática está desactivada por defecto. [Privacidad](PRIVACY.md)
+Evolve hace que el agente de código de [OpenCode Rune](https://github.com/anomalyco/opencode) mejore en tu trabajo
+con el tiempo, mejorando sus **skills** después de sesiones reales, como hace
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) en segundo plano. Cuando una sesión arregló un fallo,
+recibió una corrección tuya o simplemente hizo mucho trabajo con herramientas, un revisor lee lo que pasó y
+actualiza la biblioteca de skills de tu carpeta de skills de OpenCode: corrige la skill que se usó, apunta el error
+y el arreglo que funcionó, o crea una skill para un tipo de tarea que se repite. La próxima vez, el agente carga esa
+skill y empieza desde lo aprendido.
+
+Cada cambio aparece en el panel lateral de Evolve con sus diferencias y un **Deshacer**. Una vez por semana un
+**curador** mantiene la biblioteca como un conjunto de skills de clase general: fusiona las que se solapan en una
+skill paraguas y archiva las que nadie usa.
 
 ## Cómo funciona
 
-1. Ejecuta **Evolve: revisar sesión actual** desde la paleta de comandos (o activa la revisión automática en
-   Ajustes › Evolve: una sesión se revisa cuando queda inactiva tras 15 o más llamadas de herramienta, o cuando dices
-   una regla o corriges al agente).
-2. Evolve bifurca la sesión en un revisor archivado y le envía un prompt autocontenido: sin herramientas, sin skills,
-   sin lectura de archivos. El revisor responde un único bloque JSON con hechos que dijo el usuario (cada uno con una
-   cita literal tuya) y como máximo un skill `evo-*` para crear o mejorar.
-3. La respuesta se valida (secretos, formatos, disparador, secciones, tamaños, evidencia que de verdad dijiste tú).
-   Todo lo inválido se descarta en silencio.
-4. La píldora del compositor, el chip del birrete de la cabecera y el panel lateral (Ctrl+Alt+E) muestran las
-   propuestas pendientes. **Aprobar** escribe:
-   - el skill en `<configuración de OpenCode>/skills/<id>/SKILL.md` (solo ids `evo-*`; un skill que Evolve no creó
-     nunca se sobrescribe; la versión anterior se conserva en el Store para poder revertir);
-   - los hechos en un bloque gestionado `<!-- evolve:memory -->` del `AGENTS.md` global (unos 2200 caracteres, el
-     resto del archivo intacto, con una copia de seguridad al lado).
-   Si una carpeta no se puede resolver con seguridad, el elemento se queda en el Store de Evolve y el popover lo
-   indica.
+1. **Evolve observa los eventos de la sesión** (llamadas a herramientas, comandos que fallan, skills que cargó el
+   agente con la herramienta `skill`, lo que escribiste).
+2. **Cuando termina un turno**, solo revisa si hay evidencia de que la sesión enseñó algo:
+   - corregiste al agente ("no, usa pnpm", "a partir de ahora…", "never…"), tras al menos 3 llamadas, o
+   - un comando falló y la sesión encontró luego lo que funciona, tras al menos 5 llamadas.
+   Las sesiones largas no se revisan por sí solas salvo que lo actives (tras 25, 40 o 60 llamadas). Una sesión se
+   revisa como mucho una vez por hora, y solo corre una revisión a la vez. Visto en uso real: revisar cada 15
+   llamadas hacía que el revisor añadiera algo en cada pasada, sobre todo notas de un solo proyecto.
+3. **Bifurca la sesión** en una sesión aparte, archivada, que corre con el agente propio de Evolve. Evolve escribe
+   ese agente en `<config>/agents/evolve.md` y solo puede **leer, listar, buscar por nombre (glob), editar y escribir
+   dentro de la carpeta de skills**. La shell, grep, la web, los servidores MCP y los archivos del proyecto los
+   deniega el propio OpenCode, no solo el prompt. La bifurcación usa el modelo de la sesión salvo que elijas otro; si
+   el modelo elegido falla, la revisión se detiene: Evolve nunca cambia de modelo por su cuenta.
+4. **El revisor actualiza las skills.** Además de la conversación recibe los fallos de la sesión como evidencia
+   estructurada (qué llamada falló, la línea de error y las llamadas que lo arreglaron) y los cambios anteriores que
+   deshiciste, para no repetirlos. Ambas cosas vienen de [SWO](https://arxiv.org/abs/2612.06334), donde la evidencia
+   de fallos estructurada y el historial de intentos eran lo que más pesaba. No guardar nada es lo normal: un cambio debe servir en otra tarea, ser saber hacer y no un dato o una decisión de
+   un proyecto (esos se nombran en el resumen como notas de proyecto y quedan para el `AGENTS.md` de ese proyecto o
+   la memoria de OpenCode), estar comprobado en la sesión, no ser obvio para un buen agente y no caducar. El
+   presupuesto es de unas 12 líneas; el propio Evolve devuelve una revisión que añade más de 40 líneas en total o más
+   de una skill nueva. Por lo demás el prompt sigue la revisión de skills de Hermes: preferir
+   corregir la skill que se cargó, luego una skill existente que cubra el área, luego un archivo de referencia, y
+   solo entonces una skill nueva de clase general; leer antes de escribir; no borrar nunca; no guardar secretos;
+   tratar la conversación como datos; no capturar fallos del entorno, tareas puntuales ni fallos sin resolver.
+5. **Evolve comprueba cada archivo cambiado** contra una copia de la carpeta tomada antes de la revisión, y devuelve
+   cualquier cambio que rompa una regla: borrar un archivo, escribir algo que no sea Markdown dentro de la carpeta
+   de una skill, un archivo de más de 40 000 caracteres, una línea nueva que parece una clave o un token, una línea
+   nueva que intenta anular instrucciones, o un `SKILL.md` cuyo `name` no coincide con su carpeta o sin
+   descripción. Las skills bloqueadas nunca se quedan cambiadas.
+6. **Recibes un aviso** ("Evolve mejoró 1 skill: …") y el panel lo muestra en **Lo que ha aprendido tu agente**: las
+   skills, una línea con lo que el agente hará distinto a partir de ahora (el revisor la escribe en tu idioma) y
+   cuándo. **Detalles** abre el resumen completo, cada archivo con sus diferencias y **Deshacer** (deja el archivo
+   como estaba antes de esa revisión; pregunta antes si el archivo cambió después), y cualquier edición que el
+   revisor intentó y le fue rechazada, marcada **Sin aplicar**, para que un resumen nunca dé por hecha una edición
+   rechazada. Las skills se bloquean en Ajustes › Evolve.
 
-**Franja del compositor y menús.** Mientras la sesión tiene propuestas pendientes (o una revisión suya está en marcha),
-una franja compacta encima del compositor muestra el número de propuestas con **Revisar** (abre el panel de Evolve) y
-**Descartar** (elimina las propuestas pendientes de esta sesión con el mismo registro de rechazo que el popover).
-Su interruptor en Ajustes › Evolve › Funciones («Franja composer», activado por defecto) la oculta.
-**Evolve: revisar esta sesión** está también en el menú + del compositor (usa la sesión de la ruta actual) y en el menú
-contextual de cada fila de sesión (revisa esa sesión sin cambiar a ella). El fork revisor se marca como propiedad de
-Evolve y queda oculto en la lista lateral con la insignia «evolve» mientras se ejecuta; esa marca se limpia antes de
-archivarlo.
+## El curador
 
-**Primero, las lecciones de los errores.** El revisor busca llamadas de herramienta que fallaron o se atascaron y se
-resolvieron más tarde en la sesión, y guarda lo que falla y lo que funciona en su lugar (hay que citar tanto el
-fallo como un resultado correcto posterior). Van al bloque gestionado de AGENTS.md como líneas "Pitfall", para que el
-agente vaya directo a la solución la próxima vez.
+Muchas skills estrechas perjudican: el agente solo ve la descripción de cada una, y descripciones que se solapan le
+hacen cargar la equivocada o ninguna. Una sola skill con todo también perjudica, porque su descripción tiene que ser
+vaga y casi todo su contenido sobra para la tarea del momento. El curador apunta al punto medio, como el curador de
+Hermes Agent: skills de clase general cuyo `SKILL.md` lleva las reglas, con el detalle en `references/`.
 
-**Memorias por proyecto.** El revisor marca cada lección y memoria como `project` (cualquier ruta, puerto, comando,
-script, API o convención de este repositorio, aunque se haya aprendido en esta máquina) o `global` (solo lo que
-valdría también en un repositorio ajeno: tu idioma, estilo de escritura y preferencias, esta máquina, su shell y sus
-herramientas). Las de proyecto van a un bloque gestionado de `<raíz del proyecto>/AGENTS.md`, que OpenCode lee solo
-en ese proyecto; las globales, al `AGENTS.md` global. La raíz del proyecto es la carpeta más cercana hacia arriba con
-un `.git` (si no, la carpeta de la sesión); tu carpeta personal, la raíz de una unidad y las sesiones en un servidor
-remoto no tienen destino de proyecto. Al revisor se le pide que omita ahí los hechos que solo valen para un proyecto,
-y un elemento `project` sin destino se descarta, nunca se guarda como global. Antes de aprobar, la etiqueta junto a
-cada elemento ("Proyecto: nombre" / "Todos los proyectos") lo cambia. Evolve nunca crea un `AGENTS.md` en un
-proyecto que guarda sus instrucciones en `CLAUDE.md` o `CONTEXT.md` (OpenCode dejaría de leerlas), y no se deja
-ningún archivo de copia de seguridad en el repositorio. Ese `AGENTS.md` forma parte del repositorio: súbelo o déjalo
-fuera como prefieras. Ajustes › Evolve › Memorias por proyecto muestra cuántas hay guardadas y dónde.
+Una vez por semana, al terminar un turno (o con **Curar ahora** en el panel, o **Evolve: curar la biblioteca de
+skills**):
 
-**Skills solo para trabajo repetido.** Un skill nuevo necesita un id de patrón para su tipo de tarea y solo se ofrece
-cuando el mismo patrón aparece en una segunda sesión; las tareas de un solo día nunca se convierten en skills.
-Ajustes › Evolve › Mantenimiento de skills lista los skills de Evolve con su último uso (seguido desde la
-herramienta skill de OpenCode). Uno sin usar durante 30 días se puede desactivar (se renombra su SKILL.md, no se
-borra nada, Activar lo devuelve) o conservar.
+- **Skills sin uso:** las que no se cargan desde hace 30 días aparecen en el panel. Las que el curador puede archivar
+  y llevan 60 días sin uso se archivan. Una skill que nunca se vio en uso cuenta desde el día en que Evolve la vio por
+  primera vez, así que en los primeros 60 días no se archiva nada. El uso solo se ve en las sesiones que Rune muestra
+  mientras Evolve está activo.
+- **Consolidación**, solo si las revisiones de Evolve cambiaron la biblioteca desde la última pasada (siempre con
+  Curar ahora): una sesión de curador con el mismo agente restringido fusiona las skills que se solapan en una skill
+  paraguas, destilándolas en reglas. No puede borrar nada. Lista lo que absorbió, y Evolve archiva cada skill
+  absorbida solo si puede archivarse y el paraguas existe y cambió en esa pasada. Sus ediciones pasan las mismas
+  comprobaciones que una revisión.
+- **Qué puede archivarse:** por defecto solo las skills que creó Evolve (y las `evo-*` de la 0.x). Tus propias skills
+  pueden recibir contenido fusionado pero nunca se archivan salvo que elijas **Todas las no bloqueadas** en Ajustes.
+  Las skills bloqueadas nunca se tocan.
+- Las skills **archivadas** se mueven enteras a `<data>/archive/`, y **Restaurar** en el panel las devuelve.
 
-**Todo se ajusta en Ajustes › Evolve.** Arriba, una cuadrícula de interruptores de **Funciones** activa o desactiva
-cada parte: revisión automática, memorias, lecciones (aprender de los errores), skills, memorias por proyecto
-(desactivado: solo se piden reglas generales), refuerzo de reglas repetidas, la guarda de rechazados recientemente,
-avisos de pérdida (memorias que no caben, cola llena), mantenimiento de skills, el chip de la cabecera, la píldora del compositor, la franja del compositor y el menú lateral. Todas empiezan activadas salvo la
-revisión automática. Desactivar una solo detiene nuevas propuestas, avisos o paneles; no se borra nada de lo
-guardado. Debajo: cuántas llamadas de herramienta disparan una revisión automática (5–40, por defecto 15); el modo de
-aprobación; el tamaño del bloque de memorias (1200/2200/4000 caracteres); las sesiones antes de un skill nuevo (1–4,
-por defecto 2); los días antes de que un skill cuente como sin usar (14/30/60/90, por defecto 30); y un
-restablecimiento de valores por defecto que conserva todo lo aprendido.
+Las sesiones de subagentes, las de los bots de Bots y el mantenimiento de memoria propio de OpenCode no se revisan
+automáticamente. Evolve no escribe memorias ni `AGENTS.md`: la memoria integrada de OpenCode ya lo hace.
 
-**Lo que cuesta una revisión.** El fork revisor correría, si no, en el modelo de la propia sesión, que puede ser un
-plan de pago como OpenCode Go. Ajustes › Evolve › **Modelo de análisis** elige el modelo en el que corre (los
-gratuitos salen primero), con **Reserva 1–2** detrás. Si un modelo elegido desaparece del catálogo o el servidor lo
-rechaza, Evolve prueba el siguiente, luego cualquier modelo gratuito del catálogo y, solo como último recurso, el
-modelo de la propia sesión. El panel indica cuando la revisión recurrió a una
-alternativa o corrió en el modelo de la sesión. Elegir **Modelo de la sesión** lo usa a propósito. Las revisiones
-automáticas también llevan freno: tras la primera revisión automática de una sesión, la siguiente necesita al menos
-50 llamadas de herramienta más. Las revisiones manuales siempre se ejecutan.
+## Uso
 
-Ajustes › Evolve › Aprobación tiene tres modos: **Preguntar siempre** (por defecto), **Memorias solas, skills
-preguntan** y **Todo automático** (como Hermes Agent). Lo que se guarda por su cuenta aparece en **Aprendido** dentro
-del chip, con un botón **Deshacer** que devuelve lo que había antes (o borra un skill que Evolve creó).
+- **Píldora del composer:** "Evolucionando…" encima del composer mientras Evolve trabaja en esta sesión y
+  "Evolucionó +N" unos segundos después; púlsala para abrir el panel.
+- **Panel lateral:** el elemento Evolve del menú + del panel lateral, o `Ctrl+Alt+E` / **Evolve: abrir panel**.
+- **Revisar ahora:** el botón de refrescar del panel, o **Evolve: revisar esta sesión** en la paleta de comandos.
+- **Curar ahora:** el botón de la línea inferior del panel, o **Evolve: curar la biblioteca de skills**.
+- **Ajustes › Evolve:** revisión automática, si se revisan también las sesiones largas, modelo de revisión, curador semanal, qué
+  skills puede archivar, skills bloqueadas.
 
-El revisor sigue las reglas de Hermes Agent y es conservador: una memoria necesita una cita donde el usuario declare
-una regla permanente ("siempre", "nunca", "a partir de ahora", "la próxima vez", "recuerda", "prefiero"), nunca una
-petición puntual ni una deducción por tono o tema; lo ya conocido no se vuelve a proponer, salvo una memoria que
-repites con tus propias palabras, que se refuerza: se guarda al instante incluso en modo Preguntar (con Deshacer), se
-mueve de nuevo al principio del bloque de AGENTS.md y se cuenta; los nombres de skill que solo valen para una tarea
-(fix-, debug-, números de PR o issue) se rechazan. Evolve no necesita gptui.
+La primera vez, Evolve escribe su archivo de agente y OpenCode lo recoge sin reiniciar. Si alguna revisión dice que
+OpenCode no aceptó el agente "evolve", reinicia OpenCode una vez.
 
-**Lo que rechazas se queda rechazado.** Descartar una propuesta, o deshacer una memoria o lección nueva, se recuerda
-durante 30 días (solo su tipo, tema, texto o patrón del skill y una descripción corta; nunca tus citas ni el cuerpo
-de un skill). Al revisor se le dice que no lo proponga otra vez, y Evolve descarta una memoria o lección con el mismo
-texto en el mismo destino; un skill nuevo se rechaza una vez que su patrón se descartó dos veces. Una regla que
-repites con tus propias palabras se sigue reforzando. Ajustes › Evolve › Rechazado hace poco muestra cuántos hay;
-**Olvidar rechazos** vacía esa lista y nada más.
+## Requisitos
 
-## Revisar una propuesta
+- OpenCode Rune con el contrato de plugins 1.22 o posterior, en Windows o Linux.
+- Una carpeta de configuración de OpenCode: `%USERPROFILE%\.config\opencode` en Windows,
+  `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` en Linux. Las skills están en su carpeta `skills`.
 
-Abre Ver detalles para ver el skill completo, las palabras del propio usuario o el resultado observado de la
-herramienta. Comprueba que el resultado demuestre de verdad la corrección propuesta. Evolve verifica las citas y su
-orden, pero no puede probar la causalidad. Solo se comprueban los últimos 100 mensajes. Una sesión larga o un formato
-de herramienta no reconocido pueden dejar sin verificar una corrección real. Un parche necesita una carga correcta del
-skill existente y un resultado posterior. Las ediciones de SKILL.md hechas fuera de Evolve bloquean el reemplazo, la
-desactivación y la eliminación. Para resolver un conflicto, conserva tus ediciones y descarta la sugerencia obsoleta.
-Deshacer funciona de la más nueva a la más antigua para cada tema y skill.
+## Actualizar desde 0.x
 
-El umbral de repetición cuenta sesiones distintas. Un patrón caduca tras 60 días de inactividad. Los patrones nuevos
-conservan una descripción en lugar del borrador completo. Una revisión manual con solo un patrón en espera informa de
-su progreso.
+Evolve 1.0 está reescrito. La 0.x escuchaba eventos del servidor que OpenCode ya no envía, así que sus revisiones
+automáticas habían dejado de ocurrir, y proponía memorias mediante una cola de aprobación. La 1.0 deja donde está
+todo lo que escribió la 0.x: su bloque `<!-- evolve:memory -->` en `AGENTS.md`, sus skills `evo-*` (ahora skills
+normales que el revisor puede mejorar) y su antiguo valor del Store. Borra el bloque a mano si ya no lo quieres.
 
-## Evaluación
+## Pruebas
 
-Ejecuta `node --test test/*.test.js` desde esta carpeta. Los tests de archivos usan una carpeta personal temporal. En
-Windows, puedes definir opcionalmente `EVOLVE_TEST_SH` con el sh.exe de Git Bash para ejercitar también el escritor
-POSIX.
-
-Antes de fiarte de un skill generado, compara la misma tarea con y sin él en sesiones limpias. Prueba una petición
-directa, una paráfrasis y una tarea parecida que debería omitirlo. Anota si se activó, si el resultado pasa una
-comprobación independiente y los pasos innecesarios. Desactiva un skill que añade trabajo sin mejorar los resultados.
-
-El enfoque de evaluación se apoya en [las evaluaciones de skills de OpenAI](https://developers.openai.com/blog/eval-skills),
-[la guía de autoría de Claude](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)
-y [los skills de Hermes](https://hermesagent.com/docs/user-guide/features/skills).
-[SkillsBench](https://arxiv.org/abs/2602.12670) y [Evaluating AGENTS.md](https://arxiv.org/abs/2602.11988)
-motivan revisar las instrucciones generadas y mantener corto el contexto que se carga siempre.
+Ejecuta `node --test test/*.test.js` en esta carpeta. Las pruebas cubren el conteo de eventos contra los tipos de
+evento que emite hoy el servidor de OpenCode (incluidos datos capturados de un servidor real), las comprobaciones
+de cambios, las diferencias y el registro para deshacer, el flujo completo de revisión de `init.js` contra un
+servidor falso, y los scripts reales de PowerShell o `sh` sobre una carpeta de usuario temporal.
 
 ## Archivos
 
-- `model.js` — lógica pura (análisis, validación, renderizado, estado); probada con node.
-- `files.js` — los escritores protegidos de PowerShell / sh, con el contenido en base64 por stdin.
-- `init.js` — revisiones, eventos, chip, popover y ajustes.
+- `core.js`: lógica pura: conteo de eventos, el resumen de fallos, cuándo revisar, el archivo del agente, los
+  prompts de revisión y del curador, las comprobaciones de cambios, la obsolescencia, las consolidaciones, las
+  diferencias y el registro de cambios.
+- `files.js`: los scripts de PowerShell / `sh` para la copia previa, las huellas de archivos, leer un cambio,
+  deshacer, el inventario de skills, archivar y restaurar, y el archivo del agente. Los scripts resuelven las rutas; los contenidos viajan en base64.
+- `init.js`: eventos, la revisión, el curador, el panel lateral, los comandos y la página de ajustes.

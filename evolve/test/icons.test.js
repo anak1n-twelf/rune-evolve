@@ -23,7 +23,9 @@ test("every icon name resolves to a Rune icon, never the folder fallback", () =>
   const used = new Set();
   for (const file of sources) {
     const text = fs.readFileSync(path.join(root, file), "utf8");
-    for (const m of text.matchAll(/icon:\s*"([a-z0-9-]+)"/g)) used.add(m[1]);
+    for (const m of text.matchAll(/icon:\s*(?:[^,{}]*\?\s*)?"([a-z0-9-]+)"(?:\s*:\s*"([a-z0-9-]+)")?/g)) for (const n of m.slice(1)) if (n) used.add(n);
+    // ui.icon(name, ...) and ui.icon(cond ? "a" : "b", ...): every quoted name before the props object.
+    for (const m of text.matchAll(/ui\.icon\(([^{]*?),\s*\{/g)) for (const n of m[1].matchAll(/(?<!===\s*)"([a-z0-9-]+)"/g)) used.add(n[1]);
   }
   assert.ok(used.size > 0);
   for (const name of used) {

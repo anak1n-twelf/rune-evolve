@@ -1,20 +1,23 @@
 #:schema ../plugin.schema.json
 id = "evolve"
 name = "Evolve"
-version = "0.4.1"
-# 1.22: composer.before slot, composer.add and session.row menus (App.Route), Sessions.SetOwner for the reviewer
-# fork. Optional services (App, Console, Layout) are probed at runtime. No new capabilities: none of these are
-# gated, so the policy stays process + server-write.
+version = "1.0.0"
 contract = "1.22"
-description = "A self-improvement loop for agents: a silent reviewer proposes memories and skills from a session, with approval by default."
+description = "The agent improves its own skills after real work: a reviewer limited to the skills folder updates them, with safety checks, diffs and undo."
 authors = ["anak1n-twelf"]
 license = "MIT"
 os = ["windows", "linux"]
-# Default-deny capability policy (Rune 1.1.1): Process and mutating Server.RequestAsync calls.
+# Process: files.js (copies, hashes, restore, the reviewer's agent file). server-write: fork, PATCH, agent, prompt.
 capabilities = ["process", "server-write"]
 
+# Evolve 1.x state: per-session counters, the change ledger and the reviewer forks.
 [[stores]]
-name = "evolve"
+name = "state"
 
+# Settings: auto, threshold, model, locked.
 [[stores]]
 name = "prefs"
+
+# Evolve 0.x state, kept declared so it is not lost; 1.x never reads or writes it.
+[[stores]]
+name = "evolve"

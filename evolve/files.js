@@ -1,23 +1,21 @@
-// Writes what the user approved: <config>/skills/<id>/SKILL.md and the managed block of <config>/AGENTS.md (or of
-// <project root>/AGENTS.md for a project's memories), where
-// <config> is the OpenCode config folder (%USERPROFILE%\.config\opencode on Windows, as Bots derives it;
-// ${XDG_CONFIG_HOME:-$HOME/.config}/opencode on Linux). The folder is resolved inside the script from the
-// environment: no path is ever written in this code. Contents travel as base64 over stdin and the skill id in the
-// environment, never interpolated into a script (the pattern of bots/agentfile.js). Every path is checked against its
-// base, reparse points/symlinks are refused, and nothing is created when the config folder does not exist yet.
+// Evolve's file work, run through the host's Process service (PowerShell on Windows, sh elsewhere):
+//   <config>/skills           the skill library the reviewer edits (<config> = %USERPROFILE%\.config\opencode, or
+//                             ${XDG_CONFIG_HOME:-$HOME/.config}/opencode)
+//   <config>/agents/evolve.md Evolve's reviewer agent (written by Evolve, permissions limited to the skills folder)
+//   <data>/runs/<run>/before  a copy of the skills folder taken before a review, for checking and undo
+//   <data>/archive/<name>-<n> a skill the curator archived, moved out of the skills folder whole
+//                             (<data> = %USERPROFILE%\.local\share\opencode\evolve, or
+//                             ${XDG_DATA_HOME:-$HOME/.local/share}/opencode/evolve)
+// No path is written in this code: the scripts resolve them from the environment. Run ids and relative paths travel
+// in environment variables and are checked inside the scripts; file contents travel as base64.
 
 const F = {};
 
-let platform = undefined;
-
-// The host's platform string ("windows", "linux"; others fall back to the probe).
+let platform;
 F.setPlatform = function setPlatform(value) {
-	if (value === "windows" || value === "linux") {
-		platform = value;
-	}
+	if (value === "windows" || value === "linux") platform = value;
 };
 
-// Same probe as Bots: PowerShell also exists on many Linux hosts, so it checks $env:OS.
 async function detectPlatform(process) {
 	if (platform === undefined) {
 		const out = await process.RunAsync({
@@ -31,281 +29,216 @@ async function detectPlatform(process) {
 }
 F.platform = detectPlatform;
 
-const CHECK = "function Check($base, $p) { $root = [IO.Path]::GetFullPath($base) + [IO.Path]::DirectorySeparatorChar; "
-	+ "$full = [IO.Path]::GetFullPath($p); "
-	+ "if ($full.Length -le $root.Length -or -not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { "
-	+ "throw ('path outside base: ' + $full) }; return $full }; "
-	+ "function NoReparse($p) { if (Test-Path -LiteralPath $p) { if (((Get-Item -Force -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw ('reparse point: ' + $p) } } }; ";
+const RUN_ID = /^[a-z0-9-]{1,64}$/;
+// A path inside the skills folder: forward slashes, no "..", no drive or root, no control characters.
+F.validRel = function validRel(rel) {
+	return typeof rel === "string" && rel.length > 0 && rel.length <= 260 && !/(^|\/)\.\.(\/|$)|^\/|\\|:|[\u0000-\u001f"]/.test(rel);
+};
 
-// Writes through a temporary file next to the target and swaps it in, so a failure never leaves a truncated file
-// and the new content never goes through a hardlink into another file.
-const SWAP = "function Swap($p, $bytes) { $tmp = $p + '.evolve-tmp'; NoReparse $tmp; "
-	+ "if (Test-Path -LiteralPath $tmp) { Remove-Item -Force -LiteralPath $tmp }; "
-	+ "[IO.File]::WriteAllBytes($tmp, $bytes); "
-	+ "if (Test-Path -LiteralPath $p) { [IO.File]::Replace($tmp, $p, [NullString]::Value) } else { [IO.File]::Move($tmp, $p) } }; ";
+// --- PowerShell ----------------------------------------------------------------------------------------------------
 
-const WIN_CONFIG = "$ErrorActionPreference = 'Stop'; "
+const WIN_BASE = "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; "
 	+ "if (-not $env:USERPROFILE) { throw 'no config folder' }; "
 	+ "$c = Join-Path $env:USERPROFILE '.config\\opencode'; "
 	+ "if (-not (Test-Path -LiteralPath $c -PathType Container)) { throw 'no config folder' }; "
-	+ CHECK
-	+ "NoReparse $c; ";
+	+ "$s = Join-Path $c 'skills'; $g = Join-Path $c 'agents'; "
+	+ "$d = Join-Path $env:USERPROFILE '.local\\share\\opencode\\evolve'; "
+	+ "foreach ($x in @($s, $g, $d)) { if (-not (Test-Path -LiteralPath $x)) { [void](New-Item -ItemType Directory -Force -Path $x) } }; "
+	+ "function Inside($base, $p) { $root = [IO.Path]::GetFullPath($base).TrimEnd('\\') + '\\'; $full = [IO.Path]::GetFullPath($p); "
+	+ "if (-not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw ('path outside base: ' + $full) }; return $full }; "
+	+ "function Run() { if ($env:RUN_ID -cnotmatch '^[a-z0-9-]{1,64}$') { throw 'invalid run id' }; return (Join-Path (Join-Path $d 'runs') $env:RUN_ID) }; "
+	+ "function Rel() { $r = $env:REL; if (-not $r -or $r -match '(^|/)\\.\\.(/|$)|^/|\\\\|:') { throw 'invalid path' }; return $r.Replace('/', '\\') }; "
+	+ "function Swap($p, $bytes) { $dir = Split-Path -Parent $p; if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Force -Path $dir) }; "
+	+ "$tmp = $p + '.evolve-tmp'; if (Test-Path -LiteralPath $tmp) { Remove-Item -Force -LiteralPath $tmp }; [IO.File]::WriteAllBytes($tmp, $bytes); "
+	+ "if (Test-Path -LiteralPath $p) { [IO.File]::Replace($tmp, $p, [NullString]::Value) } else { [IO.File]::Move($tmp, $p) } }; "
+	+ "function Hashes($root) { $h = [ordered]@{}; if (Test-Path -LiteralPath $root) { $rp = [IO.Path]::GetFullPath($root).TrimEnd('\\') + '\\'; "
+	+ "Get-ChildItem -LiteralPath $root -Recurse -File -Force | Where-Object { $_.Name -notlike '*.evolve-tmp' } | Sort-Object FullName | ForEach-Object { "
+	+ "$h[$_.FullName.Substring($rp.Length).Replace('\\', '/')] = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash } }; "
+	+ "if ($h.Count -eq 0) { return '{}' }; return ($h | ConvertTo-Json -Compress) }; ";
 
-// Compare exact bytes against the last version Evolve owns before changing a skill.
-const WIN_EXPECT = "function ExpectSkill($p) { $old = [Console]::In.ReadLine(); "
-	+ "if (-not $old -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) -cne $old) { throw 'skill changed' } }; ";
-const POSIX_EXPECT = "expect_skill() { IFS= read -r old; [ -n \"$old\" ] && [ \"$(base64 < \"$1\" | tr -d '\\n')\" = \"$old\" ] || { echo 'skill changed' >&2; exit 1; }; }; ";
+const WIN = {
+	paths: WIN_BASE + "[Console]::Out.Write((@{ skills = $s; agents = $g; data = $d } | ConvertTo-Json -Compress))",
+	// stdin: base64 of evolve.md; written only when it differs.
+	agent: WIN_BASE + "$b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); $p = Join-Path $g 'evolve.md'; "
+		+ "if ((Test-Path -LiteralPath $p) -and ([Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) -ceq [Convert]::ToBase64String($b))) { [Console]::Out.Write('same'); exit 0 }; "
+		+ "Swap $p $b; [Console]::Out.Write('written')",
+	snapshot: WIN_BASE + "$r = Run; $b = Join-Path $r 'before'; if (Test-Path -LiteralPath $r) { Remove-Item -Recurse -Force -LiteralPath $r }; "
+		+ "[void](New-Item -ItemType Directory -Force -Path $b); "
+		+ "Get-ChildItem -LiteralPath $s -Force | Where-Object { $_.Name -notlike '*.evolve-tmp' } | ForEach-Object { Copy-Item -Recurse -Force -LiteralPath $_.FullName -Destination $b }; "
+		+ "[Console]::Out.Write((Hashes $s))",
+	hashes: WIN_BASE + "[Console]::Out.Write((Hashes $s))",
+	read: WIN_BASE + "$r = Run; $rel = Rel; $bp = Inside (Join-Path $r 'before') (Join-Path (Join-Path $r 'before') $rel); $ap = Inside $s (Join-Path $s $rel); "
+		+ "$o = [ordered]@{ before = $null; after = $null }; "
+		+ "if (Test-Path -LiteralPath $bp -PathType Leaf) { $o.before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($bp)) }; "
+		+ "if (Test-Path -LiteralPath $ap -PathType Leaf) { $o.after = [Convert]::ToBase64String([IO.File]::ReadAllBytes($ap)) }; "
+		+ "[Console]::Out.Write(($o | ConvertTo-Json -Compress))",
+	// Puts the file back as it was before the run: the copy if there was one, else removes the file (and empty folders).
+	restore: WIN_BASE + "$r = Run; $rel = Rel; $bp = Inside (Join-Path $r 'before') (Join-Path (Join-Path $r 'before') $rel); $ap = Inside $s (Join-Path $s $rel); "
+		+ "if (Test-Path -LiteralPath $bp -PathType Leaf) { Swap $ap ([IO.File]::ReadAllBytes($bp)) } "
+		+ "elseif (Test-Path -LiteralPath $ap -PathType Leaf) { Remove-Item -Force -LiteralPath $ap; $dir = Split-Path -Parent $ap; $root = [IO.Path]::GetFullPath($s).TrimEnd('\\'); "
+		+ "while ($dir -and $dir.TrimEnd('\\') -ne $root -and (Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -Force -LiteralPath $dir; $dir = Split-Path -Parent $dir } }; "
+		+ "[Console]::Out.Write('ok')",
+	// One JSON row per skill folder that has a SKILL.md: name, description (from the frontmatter), files, bytes.
+	inventory: WIN_BASE + "$rows = @(); Get-ChildItem -LiteralPath $s -Directory -Force | Where-Object { $_.Name -notlike '.*' } | Sort-Object Name | ForEach-Object { "
+		+ "$f = Join-Path $_.FullName 'SKILL.md'; if (Test-Path -LiteralPath $f -PathType Leaf) { $desc = ''; "
+		+ "foreach ($line in (Get-Content -LiteralPath $f -TotalCount 60 -Encoding UTF8)) { if ($line -match '^description:\\s*(.*)$') { $desc = $Matches[1].Trim().Trim('\"').Trim(\"'\"); break } }; "
+		+ "$all = @(Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force); $bytes = 0; foreach ($x in $all) { $bytes += $x.Length }; "
+		+ "$rows += [ordered]@{ name = $_.Name; description = $desc; files = $all.Count; bytes = $bytes } } }; "
+		+ "if ($rows.Count -eq 0) { [Console]::Out.Write('[]') } else { [Console]::Out.Write((ConvertTo-Json -InputObject $rows -Compress -Depth 3)) }",
+	// NAME, STAMP: moves skills\NAME to <data>\archive\NAME-STAMP; prints that id.
+	archive: WIN_BASE + "if ($env:NAME -cnotmatch '^[a-z0-9][a-z0-9._-]{0,63}$' -or $env:STAMP -notmatch '^[0-9]{8,16}$') { throw 'invalid name' }; "
+		+ "$src = Join-Path $s $env:NAME; if (-not (Test-Path -LiteralPath $src -PathType Container)) { throw 'skill missing' }; "
+		+ "$a = Join-Path $d 'archive'; if (-not (Test-Path -LiteralPath $a)) { [void](New-Item -ItemType Directory -Force -Path $a) }; "
+		+ "$id = $env:NAME + '-' + $env:STAMP; $dst = Join-Path $a $id; if (Test-Path -LiteralPath $dst) { throw 'archive exists' }; "
+		+ "Move-Item -LiteralPath $src -Destination $dst; [Console]::Out.Write($id)",
+	// ARCHIVE: an id archive printed; moves it back to skills\<name> unless a skill of that name exists again.
+	unarchive: WIN_BASE + "if ($env:ARCHIVE -cnotmatch '^([a-z0-9][a-z0-9._-]{0,63})-[0-9]{8,16}$') { throw 'invalid archive' }; $name = $Matches[1]; "
+		+ "$src = Join-Path (Join-Path $d 'archive') $env:ARCHIVE; if (-not (Test-Path -LiteralPath $src -PathType Container)) { throw 'archive missing' }; "
+		+ "$dst = Join-Path $s $name; if (Test-Path -LiteralPath $dst) { throw 'skill exists' }; Move-Item -LiteralPath $src -Destination $dst; [Console]::Out.Write('ok')",
+	// RUN_IDS: comma-separated ids whose copies are no longer needed.
+	drop: WIN_BASE + "foreach ($id in ($env:RUN_IDS -split ',')) { if ($id -cmatch '^[a-z0-9-]{1,64}$') { $r = Join-Path (Join-Path $d 'runs') $id; "
+		+ "if (Test-Path -LiteralPath $r) { Remove-Item -Recurse -Force -LiteralPath $r } } }; [Console]::Out.Write('ok')",
+};
 
-const WIN_WRITE_SKILL = WIN_CONFIG + WIN_EXPECT
-	+ "if ($env:SKILL_ID -cnotmatch '^evo-[a-z0-9][a-z0-9-]{0,59}$') { throw 'invalid skill id' }; "
-	+ "$skills = Check $c (Join-Path $c 'skills'); NoReparse $skills; "
-	+ "$dir = Check $skills (Join-Path $skills $env:SKILL_ID); NoReparse $dir; "
-	+ "$file = Check $dir (Join-Path $dir 'SKILL.md'); NoReparse $file; "
-	+ "if ($env:SKILL_MODE -eq 'create' -and (Test-Path -LiteralPath $file)) { throw 'skill exists' }; "
-	+ "if ($env:SKILL_MODE -eq 'patch' -and -not (Test-Path -LiteralPath $file)) { throw 'skill missing' }; "
-	+ "if (Test-Path -LiteralPath ($file + '.evolve-off')) { throw 'skill exists' }; "
-	+ "if ($env:SKILL_MODE -eq 'patch') { ExpectSkill $file }; "
-	+ "New-Item -ItemType Directory -Force -Path $dir | Out-Null; "
-	+ "$bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); "
-	+ SWAP + "Swap $file $bytes";
+// --- POSIX sh ------------------------------------------------------------------------------------------------------
 
-// Undo of a skill Evolve created: removes its SKILL.md and then the folder if nothing else is left in it.
-const WIN_REMOVE_SKILL = WIN_CONFIG + WIN_EXPECT
-	+ "if ($env:SKILL_ID -cnotmatch '^evo-[a-z0-9][a-z0-9-]{0,59}$') { throw 'invalid skill id' }; "
-	+ "$skills = Check $c (Join-Path $c 'skills'); NoReparse $skills; "
-	+ "$dir = Check $skills (Join-Path $skills $env:SKILL_ID); NoReparse $dir; "
-	+ "$file = Check $dir (Join-Path $dir 'SKILL.md'); NoReparse $file; "
-	+ "$offFile = Check $dir (Join-Path $dir 'SKILL.md.evolve-off'); NoReparse $offFile; "
-	+ "if ($env:SKILL_STATE -eq 'off') { $file = $offFile }; if (Test-Path -LiteralPath $file) { ExpectSkill $file; Remove-Item -Force -LiteralPath $file }; "
-	+ "if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -Force -LiteralPath $dir)) { Remove-Item -Force -LiteralPath $dir }";
+const SH_BASE = "set -e; c=\"${XDG_CONFIG_HOME:-$HOME/.config}/opencode\"; [ -d \"$c\" ] || { echo 'no config folder' >&2; exit 1; }; "
+	+ "s=\"$c/skills\"; g=\"$c/agents\"; d=\"${XDG_DATA_HOME:-$HOME/.local/share}/opencode/evolve\"; mkdir -p \"$s\" \"$g\" \"$d\"; "
+	+ "run() { printf '%s' \"$RUN_ID\" | grep -Eqx '[a-z0-9-]{1,64}' || { echo 'invalid run id' >&2; exit 1; }; r=\"$d/runs/$RUN_ID\"; }; "
+	+ "rel() { case \"$REL\" in ''|/*|*..*|*'\\'*|*:*) echo 'invalid path' >&2; exit 1;; esac; }; "
+	+ "b64() { base64 < \"$1\" | tr -d '\\n'; }; "
+	+ "hashes() { printf '{'; first=1; if [ -d \"$1\" ]; then (cd \"$1\" && find . -type f ! -name '*.evolve-tmp' | LC_ALL=C sort) | while IFS= read -r f; do "
+	+ "case \"$f\" in *'\"'*|*'\\'*) continue;; esac; h=$(sha256sum \"$1/$f\" | cut -d' ' -f1); "
+	+ "[ $first -eq 1 ] || printf ','; first=0; printf '\"%s\":\"%s\"' \"${f#./}\" \"$h\"; done; fi; printf '}'; }; ";
 
-// Disable/enable of a skill Evolve created: SKILL.md <-> SKILL.md.evolve-off in the same folder, so OpenCode stops
-// (or starts again) loading it and nothing the user edited is lost.
-const WIN_TOGGLE_SKILL = WIN_CONFIG + WIN_EXPECT
-	+ "if ($env:SKILL_ID -cnotmatch '^evo-[a-z0-9][a-z0-9-]{0,59}$') { throw 'invalid skill id' }; "
-	+ "$skills = Check $c (Join-Path $c 'skills'); NoReparse $skills; "
-	+ "$dir = Check $skills (Join-Path $skills $env:SKILL_ID); NoReparse $dir; "
-	+ "$on = Check $dir (Join-Path $dir 'SKILL.md'); NoReparse $on; "
-	+ "$off = Check $dir (Join-Path $dir 'SKILL.md.evolve-off'); NoReparse $off; "
-	+ "if ($env:SKILL_STATE -eq 'off') { $from = $on; $to = $off } else { $from = $off; $to = $on }; "
-	+ "if (-not (Test-Path -LiteralPath $from)) { throw 'skill missing' }; "
-	+ "if (Test-Path -LiteralPath $to) { throw 'skill exists' }; "
-	+ "ExpectSkill $from; [IO.File]::Move($from, $to)";
-
-// A project folder must not be the home folder, a drive root or the config folder (that AGENTS.md is the global one).
-const WIN_PROJECT_GUARD = "function BadProject($d) { $t = $d.TrimEnd('\\', '/'); "
-	+ "if ($t.Length -le 3) { return $true }; "
-	+ "if ($env:USERPROFILE) { $h = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\\', '/'); "
-	+ "if ($t -ieq $h -or $t -ieq (Join-Path $h '.config\\opencode')) { return $true } }; return $false }; ";
-
-// The AGENTS.md folder: the project root in AGENTS_DIR, else the config folder. $c is the folder; $global says which.
-const WIN_AGENTS_BASE = "$ErrorActionPreference = 'Stop'; " + CHECK + WIN_PROJECT_GUARD
-	+ "if ($env:AGENTS_DIR) { "
-	+ "if (-not [IO.Path]::IsPathRooted($env:AGENTS_DIR)) { throw 'invalid project' }; "
-	+ "$c = [IO.Path]::GetFullPath($env:AGENTS_DIR); "
-	+ "if (-not (Test-Path -LiteralPath $c -PathType Container)) { throw 'no project folder' }; "
-	+ "if (BadProject $c) { throw 'invalid project' }; NoReparse $c; $global = $false "
-	+ "} else { "
-	+ "if (-not $env:USERPROFILE) { throw 'no config folder' }; "
-	+ "$c = Join-Path $env:USERPROFILE '.config\\opencode'; "
-	+ "if (-not (Test-Path -LiteralPath $c -PathType Container)) { throw 'no config folder' }; "
-	+ "NoReparse $c; $global = $true }; "
-	+ "$f = Check $c (Join-Path $c 'AGENTS.md'); NoReparse $f; ";
-
-const WIN_READ_AGENTS = WIN_AGENTS_BASE
-	+ "if (Test-Path -LiteralPath $f -PathType Leaf) { [Console]::Out.Write([Convert]::ToBase64String([IO.File]::ReadAllBytes($f))) }";
-
-// stdin: "OLD\t<base64 read before>\nNEW\t<base64 to write>". Refuses when the file changed in between. Only the
-// global file gets a backup next to it: in a project it would be one more stray file in the repository. A project
-// whose instructions live in CLAUDE.md or CONTEXT.md gets no new AGENTS.md: OpenCode would stop loading those.
-const WIN_WRITE_AGENTS = WIN_AGENTS_BASE
-	+ "$bak = Check $c (Join-Path $c 'AGENTS.md.evolve-backup'); NoReparse $bak; "
-	+ "if (-not $global -and -not (Test-Path -LiteralPath $f) -and ((Test-Path -LiteralPath (Join-Path $c 'CLAUDE.md')) -or (Test-Path -LiteralPath (Join-Path $c 'CONTEXT.md')))) { throw 'project uses CLAUDE.md' }; "
-	+ "$old = $null; $new = $null; "
-	+ "foreach ($line in ([Console]::In.ReadToEnd() -split \"`n\")) { $p = $line.Trim() -split \"`t\", 2; "
-	+ "if ($p[0] -eq 'OLD') { $old = if ($p.Count -eq 2) { $p[1] } else { '' } } elseif ($p[0] -eq 'NEW' -and $p.Count -eq 2) { $new = $p[1] } }; "
-	+ "if ($null -eq $old -or -not $new) { throw 'missing payload' }; "
-	+ "$cur = ''; if (Test-Path -LiteralPath $f -PathType Leaf) { $cur = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)) }; "
-	// The backup is taken only once the file is known to be the one Evolve read: a refused write keeps the old backup.
-	+ "if ($cur -cne $old) { throw 'AGENTS.md changed' }; "
-	+ "if ($global -and (Test-Path -LiteralPath $f -PathType Leaf)) { if (Test-Path -LiteralPath $bak) { Remove-Item -Force -LiteralPath $bak }; [IO.File]::Copy($f, $bak) }; "
-	+ SWAP + "Swap $f ([Convert]::FromBase64String($new))";
-
-// The project root of a session folder: the nearest folder up with a .git (as OpenCode finds a project), else the
-// folder itself. Prints nothing when there is no usable root (missing folder, home, drive root, config folder).
-const WIN_PROJECT_ROOT = "$ErrorActionPreference = 'Stop'; " + WIN_PROJECT_GUARD
-	+ "if (-not $env:START_DIR -or -not [IO.Path]::IsPathRooted($env:START_DIR)) { exit 0 }; "
-	+ "$d = [IO.Path]::GetFullPath($env:START_DIR); "
-	+ "if (-not (Test-Path -LiteralPath $d -PathType Container)) { exit 0 }; "
-	+ "$p = $d; while ($p) { if (Test-Path -LiteralPath (Join-Path $p '.git')) { break }; $p = [IO.Path]::GetDirectoryName($p) }; "
-	+ "if (-not $p) { $p = $d }; $p = $p.TrimEnd('\\', '/'); "
-	+ "if (BadProject $p) { exit 0 }; [Console]::Out.Write($p)";
-
-const POSIX_CONFIG = "set -eu; "
-	+ "c=\"${XDG_CONFIG_HOME:-$HOME/.config}/opencode\"; "
-	+ "[ -d \"$c\" ] || { echo 'no config folder' >&2; exit 1; }; "
-	+ "[ -L \"$c\" ] && { echo 'reparse point' >&2; exit 1; }; ";
-
-const POSIX_WRITE_SKILL = POSIX_CONFIG + POSIX_EXPECT
-	+ "case \"$SKILL_ID\" in evo-*) : ;; *) echo 'invalid skill id' >&2; exit 1 ;; esac; "
-	+ "case \"$SKILL_ID\" in *[!a-z0-9-]*|evo--*|evo-) echo 'invalid skill id' >&2; exit 1 ;; esac; "
-	+ "s=$c/skills; d=$s/$SKILL_ID; f=$d/SKILL.md; "
-	+ "for p in \"$s\" \"$d\" \"$f\"; do [ -L \"$p\" ] && { echo 'reparse point' >&2; exit 1; }; done; "
-	+ "if [ \"$SKILL_MODE\" = create ] && [ -e \"$f\" ]; then echo 'skill exists' >&2; exit 1; fi; "
-	+ "if [ \"$SKILL_MODE\" = patch ] && [ ! -e \"$f\" ]; then echo 'skill missing' >&2; exit 1; fi; "
-	+ "if [ -e \"$f.evolve-off\" ] || [ -L \"$f.evolve-off\" ]; then echo 'skill exists' >&2; exit 1; fi; "
-	+ "if [ \"$SKILL_MODE\" = patch ]; then expect_skill \"$f\"; fi; "
-	+ "mkdir -p \"$d\"; "
-	+ "IFS= read -r b64 || [ -n \"$b64\" ]; "
-	+ "t=$f.evolve-tmp; rm -f \"$t\"; printf '%s' \"$b64\" | base64 -d > \"$t\" && mv -f \"$t\" \"$f\"";
-
-const POSIX_REMOVE_SKILL = POSIX_CONFIG + POSIX_EXPECT
-	+ "case \"$SKILL_ID\" in evo-*) : ;; *) echo 'invalid skill id' >&2; exit 1 ;; esac; "
-	+ "case \"$SKILL_ID\" in *[!a-z0-9-]*|evo--*|evo-) echo 'invalid skill id' >&2; exit 1 ;; esac; "
-	+ "s=$c/skills; d=$s/$SKILL_ID; f=$d/SKILL.md; "
-	+ "for p in \"$s\" \"$d\" \"$f\"; do [ -L \"$p\" ] && { echo 'reparse point' >&2; exit 1; }; done; "
-	+ "[ -L \"$f.evolve-off\" ] && { echo 'reparse point' >&2; exit 1; }; "
-	+ "if [ \"$SKILL_STATE\" = off ]; then f=$f.evolve-off; fi; if [ -e \"$f\" ]; then expect_skill \"$f\"; rm -f \"$f\"; fi; rmdir \"$d\" 2>/dev/null || true";
-
-const POSIX_TOGGLE_SKILL = POSIX_CONFIG + POSIX_EXPECT
-	+ "case \"$SKILL_ID\" in evo-*) : ;; *) echo 'invalid skill id' >&2; exit 1 ;; esac; "
-	+ "case \"$SKILL_ID\" in *[!a-z0-9-]*|evo--*|evo-) echo 'invalid skill id' >&2; exit 1 ;; esac; "
-	+ "s=$c/skills; d=$s/$SKILL_ID; on=$d/SKILL.md; off=$d/SKILL.md.evolve-off; "
-	+ "for p in \"$s\" \"$d\" \"$on\" \"$off\"; do [ -L \"$p\" ] && { echo 'reparse point' >&2; exit 1; }; done; "
-	+ "if [ \"$SKILL_STATE\" = off ]; then from=$on; to=$off; else from=$off; to=$on; fi; "
-	+ "[ -e \"$from\" ] || { echo 'skill missing' >&2; exit 1; }; "
-	+ "[ -e \"$to\" ] && { echo 'skill exists' >&2; exit 1; }; "
-	+ "expect_skill \"$from\"; mv \"$from\" \"$to\"";
-
-const POSIX_PROJECT_GUARD = "bad_project() { case \"$1\" in /|\"$HOME\"|\"$HOME/\"|\"${XDG_CONFIG_HOME:-$HOME/.config}/opencode\") return 0 ;; esac; return 1; }; ";
-
-const POSIX_AGENTS_BASE = "set -eu; " + POSIX_PROJECT_GUARD
-	+ "if [ -n \"${AGENTS_DIR:-}\" ]; then "
-	+ "case \"$AGENTS_DIR\" in /*) : ;; *) echo 'invalid project' >&2; exit 1 ;; esac; "
-	+ "c=${AGENTS_DIR%/}; [ -d \"$c\" ] || { echo 'no project folder' >&2; exit 1; }; "
-	+ "bad_project \"$c\" && { echo 'invalid project' >&2; exit 1; }; global=0; "
-	+ "else c=\"${XDG_CONFIG_HOME:-$HOME/.config}/opencode\"; [ -d \"$c\" ] || { echo 'no config folder' >&2; exit 1; }; global=1; fi; "
-	+ "[ -L \"$c\" ] && { echo 'reparse point' >&2; exit 1; }; ";
-
-const POSIX_READ_AGENTS = POSIX_AGENTS_BASE
-	+ "f=$c/AGENTS.md; [ -L \"$f\" ] && { echo 'reparse point' >&2; exit 1; }; "
-	+ "if [ -f \"$f\" ]; then base64 < \"$f\" | tr -d '\\n'; fi";
-
-const POSIX_WRITE_AGENTS = POSIX_AGENTS_BASE
-	+ "f=$c/AGENTS.md; bak=$c/AGENTS.md.evolve-backup; "
-	+ "for p in \"$f\" \"$bak\"; do [ -L \"$p\" ] && { echo 'reparse point' >&2; exit 1; }; done; "
-	+ "if [ \"$global\" -eq 0 ] && [ ! -e \"$f\" ] && { [ -e \"$c/CLAUDE.md\" ] || [ -e \"$c/CONTEXT.md\" ]; }; then echo 'project uses CLAUDE.md' >&2; exit 1; fi; "
-	+ "old=; new=; seen=0; tab=$(printf '\\t'); "
-	+ "while IFS=\"$tab\" read -r kind data || [ -n \"$kind\" ]; do case \"$kind\" in OLD) old=$data; seen=1 ;; NEW) new=$data ;; esac; done; "
-	+ "[ \"$seen\" -eq 1 ] && [ -n \"$new\" ] || { echo 'missing payload' >&2; exit 1; }; "
-	+ "cur=; if [ -f \"$f\" ]; then cur=$(base64 < \"$f\" | tr -d '\\n'); fi; "
-	+ "[ \"$cur\" = \"$old\" ] || { echo 'AGENTS.md changed' >&2; exit 1; }; "
-	+ "if [ -f \"$f\" ] && [ \"$global\" -eq 1 ]; then rm -f \"$bak\"; cp \"$f\" \"$bak\" || exit 1; fi; "
-	+ "t=$f.evolve-tmp; rm -f \"$t\"; printf '%s' \"$new\" | base64 -d > \"$t\" && mv -f \"$t\" \"$f\"";
-
-const POSIX_PROJECT_ROOT = "set -eu; " + POSIX_PROJECT_GUARD
-	+ "case \"${START_DIR:-}\" in /*) : ;; *) exit 0 ;; esac; "
-	+ "d=${START_DIR%/}; [ -n \"$d\" ] || d=/; [ -d \"$d\" ] || exit 0; "
-	+ "p=$d; while :; do [ -e \"$p/.git\" ] && break; [ \"$p\" = / ] && { p=$d; break; }; p=$(dirname \"$p\"); done; "
-	+ "bad_project \"$p\" && exit 0; printf '%s' \"$p\"";
+const SH = {
+	paths: SH_BASE + "printf '{\"skills\":\"%s\",\"agents\":\"%s\",\"data\":\"%s\"}' \"$s\" \"$g\" \"$d\"",
+	agent: SH_BASE + "t=\"$g/evolve.md.evolve-tmp\"; base64 -d > \"$t\"; if [ -f \"$g/evolve.md\" ] && cmp -s \"$t\" \"$g/evolve.md\"; then rm -f \"$t\"; printf same; else mv -f \"$t\" \"$g/evolve.md\"; printf written; fi",
+	snapshot: SH_BASE + "run; rm -rf \"$r\"; mkdir -p \"$r/before\"; cp -R \"$s/.\" \"$r/before/\" 2>/dev/null || true; hashes \"$s\"",
+	hashes: SH_BASE + "hashes \"$s\"",
+	read: SH_BASE + "run; rel; bp=\"$r/before/$REL\"; ap=\"$s/$REL\"; printf '{\"before\":'; if [ -f \"$bp\" ]; then printf '\"%s\"' \"$(b64 \"$bp\")\"; else printf null; fi; "
+		+ "printf ',\"after\":'; if [ -f \"$ap\" ]; then printf '\"%s\"' \"$(b64 \"$ap\")\"; else printf null; fi; printf '}'",
+	restore: SH_BASE + "run; rel; bp=\"$r/before/$REL\"; ap=\"$s/$REL\"; if [ -f \"$bp\" ]; then mkdir -p \"$(dirname \"$ap\")\"; cp \"$bp\" \"$ap.evolve-tmp\"; mv -f \"$ap.evolve-tmp\" \"$ap\"; "
+		+ "elif [ -f \"$ap\" ]; then rm -f \"$ap\"; dir=$(dirname \"$ap\"); while [ \"$dir\" != \"$s\" ] && rmdir \"$dir\" 2>/dev/null; do dir=$(dirname \"$dir\"); done; fi; printf ok",
+	inventory: SH_BASE + "printf '['; first=1; for dir in \"$s\"/*/; do [ -f \"$dir/SKILL.md\" ] || continue; name=$(basename \"$dir\"); "
+		+ "printf '%s' \"$name\" | grep -Eqx '[a-z0-9][a-z0-9._-]{0,63}' || continue; "
+		+ "desc=$(head -n 60 \"$dir/SKILL.md\" | sed -n 's/^description:[[:space:]]*//p' | head -n 1 | sed 's/^[\\\"'\\'']//; s/[\\\"'\\'']$//' | tr -d '\\\\\\000-\\037' | sed 's/\"/\\\\\"/g'); "
+		+ "files=$(find \"$dir\" -type f | wc -l | tr -d ' '); bytes=$(find \"$dir\" -type f -exec cat {} + | wc -c | tr -d ' '); "
+		+ "[ $first -eq 1 ] || printf ','; first=0; printf '{\"name\":\"%s\",\"description\":\"%s\",\"files\":%s,\"bytes\":%s}' \"$name\" \"$desc\" \"$files\" \"$bytes\"; done; printf ']'",
+	archive: SH_BASE + "printf '%s' \"$NAME\" | grep -Eqx '[a-z0-9][a-z0-9._-]{0,63}' || { echo 'invalid name' >&2; exit 1; }; printf '%s' \"$STAMP\" | grep -Eqx '[0-9]{8,16}' || { echo 'invalid name' >&2; exit 1; }; "
+		+ "[ -d \"$s/$NAME\" ] || { echo 'skill missing' >&2; exit 1; }; mkdir -p \"$d/archive\"; id=\"$NAME-$STAMP\"; [ -e \"$d/archive/$id\" ] && { echo 'archive exists' >&2; exit 1; }; "
+		+ "mv \"$s/$NAME\" \"$d/archive/$id\"; printf '%s' \"$id\"",
+	unarchive: SH_BASE + "printf '%s' \"$ARCHIVE\" | grep -Eqx '[a-z0-9][a-z0-9._-]{0,63}-[0-9]{8,16}' || { echo 'invalid archive' >&2; exit 1; }; name=\"${ARCHIVE%-*}\"; "
+		+ "[ -d \"$d/archive/$ARCHIVE\" ] || { echo 'archive missing' >&2; exit 1; }; [ -e \"$s/$name\" ] && { echo 'skill exists' >&2; exit 1; }; mv \"$d/archive/$ARCHIVE\" \"$s/$name\"; printf ok",
+	drop: SH_BASE + "IFS=','; for id in $RUN_IDS; do printf '%s' \"$id\" | grep -Eqx '[a-z0-9-]{1,64}' && rm -rf \"$d/runs/$id\"; done; printf ok",
+};
 
 // Returns [reason, stdout]; reason is undefined on success.
-async function run(process, scripts, env, stdin) {
-	const isWindows = (await detectPlatform(process)) === "windows";
-	const spec = isWindows
-		? {
-				program: "powershell",
-				args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", scripts.windows],
-				env,
-				timeout: 30,
-			}
-		: { program: "sh", args: ["-c", scripts.posix], env, timeout: 30 };
-	if (stdin !== undefined) {
-		spec.stdin = stdin;
-	}
+async function run(process, op, env, stdin) {
+	const windows = (await detectPlatform(process)) === "windows";
+	const spec = windows
+		? { program: "powershell", args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", WIN[op]], env: env ?? {}, timeout: 60 }
+		: { program: "sh", args: ["-c", SH[op]], env: env ?? {}, timeout: 60 };
+	if (stdin !== undefined) spec.stdin = stdin;
 	const out = await process.RunAsync(spec);
-	if (out.ok) {
-		return [undefined, typeof out.stdout === "string" ? out.stdout : ""];
-	}
+	if (out.ok) return [undefined, typeof out.stdout === "string" ? out.stdout : ""];
 	let reason = out.error;
-	if (reason === undefined || reason === null || reason === "") {
-		reason = String(out.stderr ?? "").slice(0, 300);
-	}
-	return [reason === "" ? "process failed" : reason, ""];
+	if (reason === undefined || reason === null || reason === "") reason = String(out.stderr ?? "").slice(0, 300);
+	return [reason === "" ? "process failed" : String(reason), ""];
 }
 
-// Known failures, as keys the UI translates: "exists", "missing", "noConfig"; anything else is "failed".
+function json(text) {
+	try {
+		return JSON.parse(String(text ?? "").trim());
+	} catch (e) {
+		return undefined;
+	}
+}
+
+// [reason, { skills, agents, data }]
+F.paths = async function paths(process) {
+	const [err, out] = await run(process, "paths");
+	if (err) return [err, undefined];
+	const value = json(out);
+	return value && typeof value.skills === "string" ? [undefined, value] : ["unreadable paths", undefined];
+};
+
+// [reason, "written" | "same"]
+F.writeAgent = async function writeAgent(process, base64Content) {
+	const [err, out] = await run(process, "agent", {}, base64Content);
+	return [err, String(out).trim()];
+};
+
+// Copies the skills folder for run `runId` and returns [reason, { rel: hash }].
+F.snapshot = async function snapshot(process, runId) {
+	if (!RUN_ID.test(runId)) return ["invalid run id", undefined];
+	const [err, out] = await run(process, "snapshot", { RUN_ID: runId });
+	if (err) return [err, undefined];
+	const value = json(out);
+	return value && typeof value === "object" ? [undefined, value] : ["unreadable snapshot", undefined];
+};
+
+F.hashes = async function hashes(process) {
+	const [err, out] = await run(process, "hashes");
+	if (err) return [err, undefined];
+	const value = json(out);
+	return value && typeof value === "object" ? [undefined, value] : ["unreadable hashes", undefined];
+};
+
+// [reason, { before, after }] as base64 (null when the file is absent).
+F.read = async function read(process, runId, rel) {
+	if (!RUN_ID.test(runId) || !F.validRel(rel)) return ["invalid path", undefined];
+	const [err, out] = await run(process, "read", { RUN_ID: runId, REL: rel });
+	if (err) return [err, undefined];
+	const value = json(out);
+	return value && typeof value === "object" ? [undefined, value] : ["unreadable file", undefined];
+};
+
+F.restore = async function restore(process, runId, rel) {
+	if (!RUN_ID.test(runId) || !F.validRel(rel)) return "invalid path";
+	const [err] = await run(process, "restore", { RUN_ID: runId, REL: rel });
+	return err;
+};
+
+F.drop = async function drop(process, runIds) {
+	const ids = (Array.isArray(runIds) ? runIds : []).filter((id) => RUN_ID.test(id));
+	if (ids.length === 0) return undefined;
+	const [err] = await run(process, "drop", { RUN_IDS: ids.join(",") });
+	return err;
+};
+
+const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const ARCHIVE = /^[a-z0-9][a-z0-9._-]{0,63}-[0-9]{8,16}$/;
+
+// [reason, [{ name, description, files, bytes }]]
+F.inventory = async function inventory(process) {
+	const [err, out] = await run(process, "inventory");
+	if (err) return [err, undefined];
+	const value = json(out);
+	return Array.isArray(value) ? [undefined, value.filter((r) => r && typeof r === "object" && NAME.test(r.name))] : ["unreadable inventory", undefined];
+};
+
+// Moves a skill folder out of the skills folder: [reason, archiveId].
+F.archive = async function archive(process, name, stamp) {
+	const s = String(stamp);
+	if (!NAME.test(name) || !/^[0-9]{8,16}$/.test(s)) return ["invalid name", undefined];
+	const [err, out] = await run(process, "archive", { NAME: name, STAMP: s });
+	if (err) return [err, undefined];
+	const id = String(out).trim();
+	return ARCHIVE.test(id) ? [undefined, id] : ["unreadable archive id", undefined];
+};
+
+F.unarchive = async function unarchive(process, archiveId) {
+	if (!ARCHIVE.test(archiveId)) return "invalid archive";
+	const [err] = await run(process, "unarchive", { ARCHIVE: archiveId });
+	return err;
+};
+
 F.classify = function classify(reason) {
 	const text = String(reason ?? "");
-	if (text.includes("skill changed")) return "conflict";
-	if (text.includes("skill exists")) return "exists";
-	if (text.includes("skill missing")) return "missing";
 	if (text.includes("no config folder")) return "noConfig";
-	if (text.includes("AGENTS.md changed")) return "changed";
-	if (text.includes("project uses CLAUDE.md")) return "claude";
-	if (text.includes("no project folder") || text.includes("invalid project")) return "noProject";
+	if (text.includes("skill exists")) return "exists";
 	return "failed";
-};
-
-// The project root for a session folder ("" when there is none: Evolve then keeps everything global).
-F.projectRoot = async function projectRoot(process, directory) {
-	if (typeof directory !== "string" || directory === "") {
-		return "";
-	}
-	const [err, out] = await run(process, { windows: WIN_PROJECT_ROOT, posix: POSIX_PROJECT_ROOT }, { START_DIR: directory });
-	return err ? "" : String(out ?? "").trim();
-};
-
-// mode: "create" refuses an existing SKILL.md (never overwrite a user or system skill); "patch" needs one.
-F.writeSkill = async function writeSkill(process, id, base64Content, mode, expected) {
-	if (typeof id !== "string" || !/^evo-[a-z0-9][a-z0-9-]{0,59}$/.test(id)) {
-		return "invalid skill id";
-	}
-	const [err] = await run(
-		process,
-		{ windows: WIN_WRITE_SKILL, posix: POSIX_WRITE_SKILL },
-		{ SKILL_ID: id, SKILL_MODE: mode === "patch" ? "patch" : "create" },
-		mode === "patch" ? (expected || "") + "\n" + base64Content : base64Content,
-	);
-	return err;
-};
-
-// on: false renames SKILL.md away (OpenCode no longer loads it); true puts it back.
-F.toggleSkill = async function toggleSkill(process, id, on, expected) {
-	if (typeof id !== "string" || !/^evo-[a-z0-9][a-z0-9-]{0,59}$/.test(id)) {
-		return "invalid skill id";
-	}
-	const [err] = await run(process, { windows: WIN_TOGGLE_SKILL, posix: POSIX_TOGGLE_SKILL }, { SKILL_ID: id, SKILL_STATE: on ? "on" : "off" }, (expected || "") + "\n");
-	return err;
-};
-
-F.removeSkill = async function removeSkill(process, id, expected, disabled) {
-	if (typeof id !== "string" || !/^evo-[a-z0-9][a-z0-9-]{0,59}$/.test(id)) {
-		return "invalid skill id";
-	}
-	const [err] = await run(process, { windows: WIN_REMOVE_SKILL, posix: POSIX_REMOVE_SKILL }, { SKILL_ID: id, SKILL_STATE: disabled ? "off" : "on" }, (expected || "") + "\n");
-	return err;
-};
-
-// project: a root from F.projectRoot for that project's AGENTS.md; omitted for the global one.
-function agentsEnv(project) {
-	return typeof project === "string" && project !== "" ? { AGENTS_DIR: project } : {};
-}
-
-// Returns [reason, base64 of the current AGENTS.md ("" when there is none)].
-F.readAgents = async function readAgents(process, project) {
-	const [err, out] = await run(process, { windows: WIN_READ_AGENTS, posix: POSIX_READ_AGENTS }, agentsEnv(project));
-	return [err, String(out ?? "").replace(/\s+/g, "")];
-};
-
-F.writeAgents = async function writeAgents(process, oldBase64, newBase64, project) {
-	const [err] = await run(
-		process,
-		{ windows: WIN_WRITE_AGENTS, posix: POSIX_WRITE_AGENTS },
-		agentsEnv(project),
-		"OLD\t" + oldBase64 + "\nNEW\t" + newBase64 + "\n",
-	);
-	return err;
 };
 
 module.exports = F;

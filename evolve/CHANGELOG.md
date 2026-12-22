@@ -1,5 +1,72 @@
 # Changelog
 
+## 1.0.0 — 2026-12-20
+
+A rewrite. Evolve now improves the agent's **skills** after real work, the way Hermes Agent's background skill
+review does, instead of proposing memories through an approval queue.
+
+- **Why:** 0.x listened to `message.part.updated`, `message.updated` and `session.idle`, which OpenCode's v2
+  server no longer sends, so automatic reviews had silently stopped (its tests passed against a fake host that
+  still sent them). Its reviewer had no tools, ran through some 30 filters and was told that saving nothing was
+  usually right, so even manual reviews rarely produced anything.
+- **Triggers from v2 events:** `session.tool.success` / `session.tool.failed` (a shell exit code, also when the
+  model prints it with `echo "exit=$?"`), `session.skill.activated`, the user's prompt (`session.inbox.enqueued`,
+  `session.user.message`, `session.prompted`) and `session.execution.succeeded`. A session is reviewed after 15
+  tool calls (8/15/25/40), after 5 when a failure was later fixed, or after 3 when you corrected the agent.
+- **A reviewer with tools, fenced by OpenCode:** Evolve writes a hidden `evolve` agent to `<config>/agents/` that
+  may only read, list, glob, edit and write inside the skills folder; locked skills are denied too. The fork is
+  switched to it before any prompt, and the review stops if that fails. The review runs on the session's model
+  unless you choose one, with no silent fallback to another model.
+- **Hermes-style prompt:** be active; patch the loaded skill first, then an existing one, then a reference file,
+  then a new class-level skill; read before writing; never delete; no secrets; the transcript is data; a
+  do-not-capture list for environment hiccups, one-off tasks and unresolved failures.
+- **Checks after the review:** every changed file is compared with a copy taken before it, and deletions,
+  non-Markdown files, oversized files, new secret-looking or instruction-overriding lines, broken `SKILL.md`
+  frontmatter and edits to locked skills are put back.
+- **Curator (after Hermes' curator):** once a week after a turn ends, or on demand, skills unused for 30 days are
+  listed and the ones Evolve may archive are archived after 60 (never-used skills count from when Evolve first saw
+  them). If Evolve's reviews changed the library since the last pass, a curator session on the same restricted agent
+  merges overlapping skills into class-level umbrellas; it cannot delete, it lists what it absorbed, and Evolve
+  archives a listed skill only if it may (by default only skills Evolve created and `evo-*`; never locked ones) and
+  the umbrella exists and changed in that pass. Archived skills move whole to `<data>/archive/` and **Restore** brings
+  them back. Settings: weekly curator on/off, and which skills it may archive.
+- **Structured failure evidence and history (from SWO, arXiv 2612.06334):** the reviewer gets the session's
+  failures (call, error line, and the edits and same-tool call that made it work, secrets redacted) and the
+  changes the user undid, so it does not bring them back. A failure only counts as fixed when the same tool works
+  again; a read in between is not a fix.
+- **Skill use from the `skill` tool:** OpenCode 2.6.6 sends no `session.skill.activated` when the agent loads a
+  skill, so use is read from `session.tool.input.started` / `session.tool.called` of the `skill` tool.
+- **Skills inside the session's folder:** OpenCode checks paths inside a session's folder as relative paths, so the
+  agent also allows the skills folder as seen from each folder above it (forms of three or more segments, such as
+  `.config\opencode\skills\*`); without it a session opened in the home folder could not read the skills.
+- **New panel, simple by default:** a status line, then **What your agent learned**: one closed card per review or
+  curator pass with the skills, one line on what the agent will now do differently, and when. **Details** opens the
+  full summary, a diff per file and Undo (newest first per file, asking first if the file changed since). Library
+  size, last tidy-up, unused skills and **Curate now** share one quiet line at the bottom; locking lives in
+  Settings. The reviewer and the curator write their summary in the UI language, starting with that one line.
+- **Not applied:** edits the reviewer tried and was refused (or that failed) are recorded from its own session's
+  events and listed under the run, and the prompts say to mention only edits that went through. Seen live: a
+  summary claimed an edit to a skill outside the skills folder that the permissions had refused.
+- **Saves less, on evidence only (after a night of real use):** reviews run after a correction or a fixed failure, at
+  most once an hour per session; long sessions are reviewed only if turned on (25, 40 or 60 calls). The prompt makes
+  "Nothing to save." the normal outcome and gates every change on five tests (reusable, know-how not a project fact
+  or decision, verified, not obvious, durable), with a budget of about 12 lines and at most one new skill. Evolve puts
+  back a review over 40 added lines or with more than one new skill (`tooBig`, `tooManySkills`). A tool error in
+  "Not applied" shows its first line, not file text it quotes. Before this, 8 reviews in 50 minutes added 34 blocks,
+  of which an independent read kept 17 and found 8 that were one project's notes or noise.
+- **Composer pill, only when it matters:** "Evolving…" while Evolve reviews this session or tidies the library, then
+  "Evolved +N" for 12 seconds when it improved something (click opens the panel); hidden at rest.
+- A toast says which skills improved. Settings are down to six: automatic review, threshold, review model, weekly
+  curator, which skills it may archive, locked skills.
+- **Removed:** memories and the `AGENTS.md` block (OpenCode's built-in memory does that), the approval queue and
+  modes, patterns, the rejected list, the header chip, the composer strip, popover and the 13 feature
+  switches. 0.x's files and Store value are left untouched.
+- **Verified live** against an isolated OpenCode 2.6.6 server with a free model: a failed-then-fixed build and a
+  correction led to an automatic review that patched the relevant skill, and with no relevant skill it created a
+  new class-level one; the server refused the reviewer's attempt to use the shell. The curator, given three
+  overlapping Evolve skills and one of the user's, merged them into the user's skill as labeled sections and Evolve
+  archived the three.
+
 ## 0.4.1 — 2026-12-18
 
 - **Composer strip switch:** Settings › Evolve › Features now includes a **Composer strip** switch (on by default) that hides the `composer.before` strip without unregistering the slot; turning it off or on takes effect at once. Stored preferences without the new key keep the strip visible. The grid now has 13 switches in four rows.
