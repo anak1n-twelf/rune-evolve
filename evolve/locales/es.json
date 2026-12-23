@@ -130,5 +130,20 @@
   "reason.tooBig": "la revisión añadía más de 40 líneas: una mejora de skill son pocas reglas precisas",
   "reason.tooManySkills": "como mucho una skill nueva por revisión",
   "settings.threshold.option.zero": "No, solo con evidencia",
-  "panel.autoOnEvidence": "Observando esta sesión: Evolve la revisará cuando se arregle un fallo o corrijas al agente, como mucho una vez por hora."
+  "panel.autoOnEvidence": "Observando esta sesión: Evolve la revisará cuando se arregle un fallo o corrijas al agente, como mucho una vez por hora.",
+  "panel.remote": "Evolve está en pausa aquí: este servidor corre en otro equipo y Evolve solo puede copiar y comprobar las skills de este.",
+  "panel.libraryFailed": "no se pudo leer la lista de skills",
+  "panel.libraryLoad": "Leer la lista de skills",
+  "panel.runUnsafe": "Un cambio que rompe una regla de Evolve sigue en la carpeta de skills. Abre Detalles para devolverlo.",
+  "panel.diffNow": "Comparado con el archivo tal como está ahora: esta revisión es anterior a las copias que Evolve guarda del resultado.",
+  "change.unsafe": "Sigue ahí, sin devolver",
+  "action.lock": "Bloquear {{name}}",
+  "action.unlock": "Desbloquear {{name}}",
+  "action.putBack": "Devolver este archivo",
+  "toast.remote": "Evolve solo funciona con un servidor de este equipo",
+  "toast.unavailable": "Evolve aún está arrancando. Inténtalo de nuevo en un momento.",
+  "toast.unsafe.one": "{{count}} cambio no seguro sigue en la carpeta de skills",
+  "toast.unsafe.other": "{{count}} cambios no seguros siguen en la carpeta de skills",
+  "toast.noCopy": "La copia tomada antes de la revisión ya no existe, así que el archivo se dejó como está.",
+  "toast.unchecked": "No se pudo comprobar una revisión interrumpida de Evolve: su copia ya no existe. Revisa tu carpeta de skills."
 }

@@ -3,7 +3,7 @@
 Evolve is local code. It runs inside OpenCode Rune with the privileges of the user who launched the app.
 
 - **It changes skills without asking first.** Automatic review is on by default. Every kept change is listed in the panel
-  with its diff and **Undo**. Turn automatic review off, or lock skills, in Settings › Evolve.
+  with its diff and **Undo**. Turn automatic review off in Settings › Evolve, or lock a skill from its card in the panel.
 - **The reviewer is limited by OpenCode, not only by its prompt.** It runs on an agent Evolve writes to
   `<config>/agents/evolve.md`, which may only read, list, glob, edit and write inside the skills folder. Shell, web, MCP
   servers and project files are denied. If the session cannot be switched to that agent, the review stops.

@@ -22,18 +22,25 @@ The reviewer fork stays in OpenCode's session list as an archived session.
 ## Stored on your computer
 
 - **Rune's plugin store**:
-  - `state`: per-session counters (tool calls, failures, corrections, skills loaded, call ids already counted),
-    the last tool calls' names with a short summary of their input (a command, a file name; anything that looks
-    like a key is replaced by "[redacted]"), up to six failures per session with their error line, cleared at each
-    review, skill use counts and when Evolve first saw each skill, the names of skills Evolve created, the
-    curator's last run, the last 30 reviews and curator passes that changed something (file paths, line counts,
-    the summary, archived skills, the parent session's id and title), totals, and the ids of reviewer sessions.
+  - `record`: the names of skills Evolve created, the curator's last run, the last 30 reviews and curator passes
+    that changed something (file paths, line counts, the summary, archived skills, the parent session's id and
+    title), totals, and the ids of reviewer sessions.
+  - `activity`: per-session counters (tool calls, failures, corrections, skills loaded, call ids already counted
+    for the last hour), the last tool calls' names with a short summary of their input (a command, a file name;
+    anything that looks like a key is replaced by "[redacted]"), up to six failures per session with their error
+    line, cleared at each review, skill use counts and when Evolve first saw each skill.
+  - `pending`: a review still being checked, so a restart can finish it: its run and fork ids, server, parent
+    session id and title, folder, reason, the counters it was given, and the last message id before its prompt.
   - `prefs`: your settings.
-  - `evolve`: Evolve 0.x's state, if you used it. 1.x never reads or writes it.
+  - `state`: Evolve 1.0's old single value; moved into `record` and `activity` and then emptied. `evolve`: Evolve
+    0.x's state, if you used it. 1.x never reads or writes it.
 - **`<config>/agents/evolve.md`**: the reviewer's agent, with the path of your skills folder in its permissions.
 - **`<config>/skills/`**: the skills the reviewer edits or creates. They are ordinary OpenCode skills.
 - **`<data>/runs/<id>/before/`**: a copy of the skills folder taken before each review, kept while that review is
   in the panel so Undo can put files back (the 30 most recent), and deleted at once when a review changes nothing.
+  - **`<data>/runs/<id>/after/`**: the files a review kept, as it left them, for the diff shown in the panel;
+    removed with the review's copy.
+  - **`<data>/runs/<id>/replaced/<n>/`**: files that a put-back or an undo replaced, so nothing is lost for good.
   - **`<data>/archive/<name>-<n>/`**: skills the curator archived, whole, until you restore or delete them.
 
 `<data>` is `%USERPROFILE%\.local\share\opencode\evolve` on Windows and

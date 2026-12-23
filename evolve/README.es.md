@@ -50,7 +50,8 @@ skill paraguas y archiva las que nadie usa.
    cuándo. **Detalles** abre el resumen completo, cada archivo con sus diferencias y **Deshacer** (deja el archivo
    como estaba antes de esa revisión; pregunta antes si el archivo cambió después), y cualquier edición que el
    revisor intentó y le fue rechazada, marcada **Sin aplicar**, para que un resumen nunca dé por hecha una edición
-   rechazada. Las skills se bloquean en Ajustes › Evolve.
+   rechazada. Las skills se bloquean desde su tarjeta en **Detalles**, en el panel; las bloqueadas aparecen en
+   Ajustes › Evolve.
 
 ## El curador
 
@@ -109,8 +110,9 @@ normales que el revisor puede mejorar) y su antiguo valor del Store. Borra el bl
 
 Ejecuta `node --test test/*.test.js` en esta carpeta. Las pruebas cubren el conteo de eventos contra los tipos de
 evento que emite hoy el servidor de OpenCode (incluidos datos capturados de un servidor real), las comprobaciones
-de cambios, las diferencias y el registro para deshacer, el flujo completo de revisión de `init.js` contra un
-servidor falso, y los scripts reales de PowerShell o `sh` sobre una carpeta de usuario temporal.
+de cambios, las diferencias y el registro para deshacer, el flujo de revisión y la recuperación a través de
+`app.js` e `init.js` contra un host falso (mitad de app y dos ventanas), y los scripts reales de PowerShell o `sh`
+sobre una carpeta de usuario temporal.
 
 ## Archivos
 
@@ -119,4 +121,5 @@ servidor falso, y los scripts reales de PowerShell o `sh` sobre una carpeta de u
   diferencias y el registro de cambios.
 - `files.js`: los scripts de PowerShell / `sh` para la copia previa, las huellas de archivos, leer un cambio,
   deshacer, el inventario de skills, archivar y restaurar, y el archivo del agente. Los scripts resuelven las rutas; los contenidos viajan en base64.
-- `init.js`: eventos, la revisión, el curador, el panel lateral, los comandos y la página de ajustes.
+- `app.js`: la mitad de app: un solo dueño del estado, las revisiones, el curador, deshacer y la revisión pendiente, para todas las ventanas.
+- `init.js`: la mitad de ventana: eventos, el panel lateral, la píldora del composer, los comandos y la página de ajustes.

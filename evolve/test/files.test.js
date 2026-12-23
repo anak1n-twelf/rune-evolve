@@ -41,6 +41,10 @@ test("snapshot, hashes, read, restore and drop round-trip a review", async () =>
 	const agent = core.base64(core.agentFile(paths.skills, [], windows));
 	assert.deepEqual(await files.writeAgent(proc, agent), [undefined, "written"]);
 	assert.deepEqual(await files.writeAgent(proc, agent), [undefined, "same"]);
+	// Another process changed the agent file: the next review writes it again instead of trusting its cache.
+	fs.writeFileSync(path.join(paths.agents, "evolve.md"), "tampered");
+	assert.deepEqual(await files.writeAgent(proc, agent), [undefined, "written"]);
+	assert.equal(fs.readFileSync(path.join(paths.agents, "evolve.md"), "utf8"), core.agentFile(paths.skills, [], windows));
 
 	const [e2, before] = await files.snapshot(proc, "r-test");
 	assert.equal(e2, undefined);
@@ -55,26 +59,89 @@ test("snapshot, hashes, read, restore and drop round-trip a review", async () =>
 		{ rel: "fresh/references/a.md", kind: "added" },
 	]);
 
-	const [, pair] = await files.read(proc, "r-test", "demo/SKILL.md");
-	assert.equal(core.fromBase64(pair.before), skill);
-	assert.equal(core.fromBase64(pair.after), skill + "New step.\n");
-	const [, fresh] = await files.read(proc, "r-test", "fresh/references/a.md");
-	assert.equal(fresh.before, null);
+	assert.deepEqual(await files.baseline(proc, "r-test"), [undefined, before]);
 
-	assert.equal(await files.restore(proc, "r-test", "demo/SKILL.md"), undefined);
+	const [, read] = await files.readMany(proc, "r-test", ["demo/SKILL.md", "fresh/references/a.md"], 1000);
+	assert.equal(core.fromBase64(read["demo/SKILL.md"].before), skill);
+	assert.equal(core.fromBase64(read["demo/SKILL.md"].after), skill + "New step.\n");
+	assert.equal(read["fresh/references/a.md"].before, null);
+	const [, limited] = await files.readMany(proc, "r-test", ["demo/SKILL.md", "fresh/references/a.md"], 10);
+	assert.deepEqual([limited["demo/SKILL.md"].large, limited["demo/SKILL.md"].after], [true, null], "a file over the limit is not read");
+	assert.equal(limited["fresh/references/a.md"].large, false);
+
+	assert.equal(await files.restore(proc, "r-test", "demo/SKILL.md", "changed"), undefined);
 	assert.equal(fs.readFileSync(path.join(skills, "demo", "SKILL.md"), "utf8"), skill);
-	assert.equal(await files.restore(proc, "r-test", "fresh/references/a.md"), undefined);
+	assert.equal(await files.restore(proc, "r-test", "fresh/references/a.md", "added"), undefined);
 	assert.equal(fs.existsSync(path.join(skills, "fresh")), false, "an added file and its empty folders go");
 
 	assert.equal(await files.drop(proc, ["r-test"]), undefined);
 	assert.equal(fs.existsSync(path.join(paths.data, "runs", "r-test")), false);
 });
 
+test("without its copy an undo removes nothing, whatever the change was", async () => {
+	const file = path.join(skills, "kept", "SKILL.md");
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.writeFileSync(file, skill);
+	for (const kind of ["changed", "added", "deleted", undefined]) {
+		const err = await files.restore(proc, "r-gone", "kept/SKILL.md", kind);
+		assert.equal(files.classify(err), "noCopy", String(kind));
+		assert.equal(fs.readFileSync(file, "utf8"), skill);
+	}
+	// The run's copy is there, but it never had this file: only a file the run added may go.
+	const [, paths] = await files.paths(proc);
+	fs.mkdirSync(path.join(paths.data, "runs", "r-part", "before"), { recursive: true });
+	assert.equal(files.classify(await files.restore(proc, "r-part", "kept/SKILL.md", "changed")), "noCopy");
+	assert.equal(fs.existsSync(file), true);
+	assert.equal((await files.baseline(proc, "r-gone"))[0].includes("copy missing"), true);
+	fs.rmSync(path.dirname(file), { recursive: true });
+});
+
+test("one process puts files back, stores what stays, and keeps what it replaced", async () => {
+	const at = (...p) => path.join(skills, ...p);
+	const write = (text, ...p) => {
+		fs.mkdirSync(path.dirname(at(...p)), { recursive: true });
+		fs.writeFileSync(at(...p), text);
+	};
+	write("one", "ñandú", "SKILL.md");
+	write("two", "gone", "SKILL.md");
+	write("same", "stays", "SKILL.md");
+	assert.equal((await files.snapshot(proc, "r-many"))[0], undefined);
+	write("one, edited", "ñandú", "SKILL.md");
+	fs.rmSync(at("gone"), { recursive: true });
+	write("same, better", "stays", "SKILL.md");
+	write("run me", "stays", "scripts", "x.sh");
+	let spawned = 0;
+	const counting = { RunAsync: (spec) => (spawned++, proc.RunAsync(spec)) };
+	const [err, failed] = await files.apply(counting, "r-many", [
+		{ op: "changed", rel: "ñandú/SKILL.md" }, { op: "deleted", rel: "gone/SKILL.md" }, { op: "keep", rel: "stays/SKILL.md" },
+		{ op: "added", rel: "stays/scripts/x.sh" }, { op: "changed", rel: "stays/never.md" },
+	]);
+	assert.equal(err, undefined);
+	assert.equal(spawned, 1);
+	assert.deepEqual(Object.keys(failed), ["stays/never.md"], "one file that cannot be put back does not stop the rest");
+	assert.equal(fs.readFileSync(at("ñandú", "SKILL.md"), "utf8"), "one");
+	assert.equal(fs.readFileSync(at("gone", "SKILL.md"), "utf8"), "two");
+	assert.equal(fs.existsSync(at("stays", "scripts")), false);
+	const [, paths] = await files.paths(proc);
+	const replaced = path.join(paths.data, "runs", "r-many", "replaced");
+	const stamp = fs.readdirSync(replaced)[0];
+	assert.equal(fs.readFileSync(path.join(replaced, stamp, "ñandú", "SKILL.md"), "utf8"), "one, edited");
+	assert.equal(fs.readFileSync(path.join(replaced, stamp, "stays", "scripts", "x.sh"), "utf8"), "run me");
+	// The diff of a run shows what that run left, not what came after it.
+	write("same, edited later", "stays", "SKILL.md");
+	const [, texts] = await files.readMany(proc, "r-many", ["stays/SKILL.md", "ñandú/SKILL.md"], 1000, true);
+	assert.deepEqual([texts["stays/SKILL.md"].after, texts["stays/SKILL.md"].saved], [core.base64("same, better"), true]);
+	assert.deepEqual([texts["ñandú/SKILL.md"].after, texts["ñandú/SKILL.md"].saved], [core.base64("one"), false]);
+	for (const name of ["ñandú", "gone", "stays"]) fs.rmSync(at(name), { recursive: true });
+});
+
 test("paths outside the skills folder and bad run ids are refused before any script runs", async () => {
 	assert.equal(await files.restore(proc, "r-test", "../outside.md"), "invalid path");
 	assert.equal(await files.restore(proc, "r-test", "a\\b.md"), "invalid path");
 	assert.equal(await files.restore(proc, "r-test", "C:/x.md"), "invalid path");
-	assert.deepEqual(await files.read(proc, "../x", "demo/SKILL.md"), ["invalid path", undefined]);
+	assert.deepEqual(await files.readMany(proc, "../x", ["demo/SKILL.md"], 10), ["invalid path", undefined]);
+	assert.deepEqual(await files.readMany(proc, "r-test", ["demo/SKILL.md", "../x"], 10), ["invalid path", undefined]);
+	assert.deepEqual(await files.apply(proc, "r-test", [{ op: "keep", rel: "a\nadded\tb" }]), ["invalid path", undefined]);
 	assert.deepEqual(await files.snapshot(proc, "R1"), ["invalid run id", undefined]);
 });
 

@@ -130,5 +130,20 @@
   "reason.tooBig": "the review added more than 40 lines: a skill update is a few sharp rules",
   "reason.tooManySkills": "one new skill per review at most",
   "settings.threshold.option.zero": "No, only on evidence",
-  "panel.autoOnEvidence": "Watching this session: Evolve reviews it after a failure gets fixed or you correct the agent, at most once an hour."
+  "panel.autoOnEvidence": "Watching this session: Evolve reviews it after a failure gets fixed or you correct the agent, at most once an hour.",
+  "panel.remote": "Evolve is paused here: this server runs on another computer, and Evolve can only copy and check the skills on this one.",
+  "panel.libraryFailed": "the skill list could not be read",
+  "panel.libraryLoad": "Read the skill list",
+  "panel.runUnsafe": "A change that breaks one of Evolve's rules is still in the skills folder. Open Details to put it back.",
+  "panel.diffNow": "Compared with the file as it is now: this review is older than the copies Evolve keeps of its result.",
+  "change.unsafe": "Still there, not put back",
+  "action.lock": "Lock {{name}}",
+  "action.unlock": "Unlock {{name}}",
+  "action.putBack": "Put this file back",
+  "toast.remote": "Evolve only works with a server on this computer",
+  "toast.unavailable": "Evolve is still starting. Try again in a moment.",
+  "toast.unsafe.one": "{{count}} unsafe change is still in the skills folder",
+  "toast.unsafe.other": "{{count}} unsafe changes are still in the skills folder",
+  "toast.noCopy": "The copy taken before the review is gone, so the file was left as it is.",
+  "toast.unchecked": "An interrupted Evolve review could not be checked: its copy is gone. Look over your skills folder."
 }

@@ -1,4 +1,4 @@
-// Evolve's pure logic: no host services, so it runs under node for the tests. init.js owns the host.
+// Evolve's pure logic: no host services, so it runs under node for the tests. app.js and init.js own the host.
 //
 // The loop, after Hermes Agent's background skill review: count what happens in a session from OpenCode's v2 events
 // (tool calls, failed calls that were later fixed, user corrections, skills loaded); when a turn ends and enough has
@@ -10,6 +10,10 @@ const C = {};
 
 const isTable = (x) => typeof x === "object" && x !== null;
 C.isTable = isTable;
+
+// The value the app half shares with the windows (Contracts), and what `active` says while the curator works.
+C.CONTRACT = "evolve";
+C.CURATOR = "curator";
 
 // --- Settings ------------------------------------------------------------------------------------------------------
 
@@ -33,6 +37,8 @@ C.REVIEW_TIMEOUT = 600;
 C.LEDGER_LIMIT = 30;
 C.SESSION_LIMIT = 200;
 C.MAX_FILE_CHARS = 40000;
+// No file within MAX_FILE_CHARS is larger (UTF-8 takes at most 4 bytes for a character): a bigger one is not read.
+C.MAX_FILE_BYTES = 4 * C.MAX_FILE_CHARS;
 C.MAX_DESCRIPTION = 1024;
 const SKILL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
@@ -54,6 +60,15 @@ C.prefs = function prefs(raw) {
 		curator: typeof p.curator === "boolean" ? p.curator : C.DEFAULT_PREFS.curator,
 		scope: C.SCOPES.includes(p.scope) ? p.scope : C.DEFAULT_PREFS.scope,
 	};
+};
+
+// Whether server `key` shares this machine's files. Evolve copies and checks the skills folder here, so a review on any
+// other server would run unchecked.
+C.sharesFiles = function sharesFiles(servers, key) {
+	const endpoint = typeof servers.Endpoint === "function" ? servers.Endpoint(key) : undefined;
+	if (isTable(endpoint)) return endpoint.sameMachine === true;
+	const info = typeof servers.List === "function" ? Array.from(servers.List() ?? []).find((s) => s.key === key) : undefined;
+	return isTable(info) ? info.isLocal === true : key === "local";
 };
 
 // --- State ---------------------------------------------------------------------------------------------------------
@@ -104,6 +119,105 @@ C.saveState = function saveState(state) {
 	return JSON.stringify(state);
 };
 
+// --- Saved state ---------------------------------------------------------------------------------------------------
+//
+// In memory the state is one value; it is saved as two, because they change at different rates. The record (ledger,
+// reviewers, curator, totals) changes with a review. The activity (per-session counters, skill use) changes with
+// every turn, and must stay small.
+
+const RECORD_KEYS = ["created", "curator", "ledger", "reviewers", "stats"];
+const ACTIVITY_KEYS = ["sessions", "usage", "firstSeen"];
+// The call ids a session already counted matter only while its events can still be replayed.
+C.ACTIVE_MS = 60 * 60 * 1000;
+
+function pick(state, keys) {
+	const out = { version: 2 };
+	for (const key of keys) out[key] = state[key];
+	return out;
+}
+
+const differs = (a, b, keys) => keys.some((key) => a[key] !== b[key]);
+C.recordChanged = (a, b) => differs(a, b, RECORD_KEYS);
+C.activityChanged = (a, b) => differs(a, b, ACTIVITY_KEYS);
+
+C.saveRecord = function saveRecord(state) {
+	return JSON.stringify(pick(state, RECORD_KEYS));
+};
+
+// Only what differs from an empty entry is written; a session quiet for an hour drops its call ids and call names.
+C.saveActivity = function saveActivity(state, now) {
+	const sessions = {};
+	for (const id of Object.keys(state.sessions)) {
+		const e = state.sessions[id];
+		if (!isTable(e)) continue;
+		const quiet = now - (e.at ?? 0) >= C.ACTIVE_MS;
+		const out = {};
+		for (const key of Object.keys(e)) {
+			const value = e[key];
+			if (key === "at" || value === undefined || (quiet && (key === "seen" || key === "calls"))) continue;
+			if (Array.isArray(value) ? value.length === 0 : value === EMPTY_ENTRY[key]) continue;
+			out[key] = value;
+		}
+		if (Object.keys(out).length === 0) continue;
+		out.at = e.at ?? 0;
+		sessions[id] = out;
+	}
+	return JSON.stringify({ ...pick(state, ACTIVITY_KEYS), sessions });
+};
+
+function parsed(raw) {
+	if (isTable(raw)) return raw;
+	if (typeof raw !== "string" || raw === "") return undefined;
+	try {
+		const value = JSON.parse(raw);
+		return isTable(value) ? value : undefined;
+	} catch (e) {
+		return undefined;
+	}
+}
+
+// The state from its two saved halves; either may be missing.
+C.joinState = function joinState(recordRaw, activityRaw) {
+	const record = parsed(recordRaw) ?? {};
+	const activity = parsed(activityRaw) ?? {};
+	const state = C.loadState({ ...pick(record, RECORD_KEYS), ...pick(activity, ACTIVITY_KEYS) });
+	const sessions = {};
+	for (const id of Object.keys(state.sessions)) if (isTable(state.sessions[id])) sessions[id] = { ...EMPTY_ENTRY, ...state.sessions[id] };
+	return { ...state, sessions };
+};
+
+// Whether `raw` is the single value Evolve 1.0 saved.
+C.isOldState = function isOldState(raw) {
+	const value = parsed(raw);
+	return value !== undefined && value.version === 2;
+};
+
+// Two states of the same user: what 1.0 wrote, and what is already saved the new way (after a downgrade and back, or
+// a stop halfway through the move). Nothing of either is lost; the newer entry of a session or a skill wins.
+C.mergeStates = function mergeStates(a, b) {
+	const newest = (x, y, field) => {
+		const out = { ...x };
+		for (const key of Object.keys(y)) if (!isTable(out[key]) || (y[key][field] ?? 0) >= (out[key][field] ?? 0)) out[key] = y[key];
+		return out;
+	};
+	const firstSeen = { ...a.firstSeen };
+	for (const name of Object.keys(b.firstSeen)) firstSeen[name] = firstSeen[name] > 0 ? Math.min(firstSeen[name], b.firstSeen[name]) : b.firstSeen[name];
+	const known = b.ledger.map((run) => run.id);
+	const stats = { ...a.stats };
+	for (const key of Object.keys(b.stats)) stats[key] = Math.max(stats[key] ?? 0, b.stats[key] ?? 0);
+	return {
+		version: 2,
+		sessions: newest(a.sessions, b.sessions, "at"),
+		usage: newest(a.usage, b.usage, "last"),
+		firstSeen,
+		created: [...new Set(a.created.concat(b.created))].slice(-200),
+		curator: { ...((b.curator.last ?? 0) >= (a.curator.last ?? 0) ? b.curator : a.curator), dirty: a.curator.dirty === true || b.curator.dirty === true },
+		ledger: b.ledger.concat(a.ledger.filter((run) => !known.includes(run.id))).sort((x, y) => (y.at ?? 0) - (x.at ?? 0)).slice(0, C.LEDGER_LIMIT),
+		reviewers: [...new Set(a.reviewers.concat(b.reviewers))].slice(-100),
+		stats,
+	};
+};
+
 // --- Events --------------------------------------------------------------------------------------------------------
 
 // A v2 event's payload: the host passes `{ type, data }`, and some builds wrap the payload once more in `data.data`.
@@ -152,7 +266,18 @@ function exitFailure(data) {
 // (Tsai et al., "Structured Workflow Optimization for Self-Improving AI Agents", arXiv 2612.06334).
 const EMPTY_ENTRY = { tools: 0, failures: 0, open: 0, recovered: 0, corrections: 0, skills: [], seen: [], calls: [], failed: [], lastReviewAt: 0, reviews: 0 };
 const FAILED_LIMIT = 6;
+const REPEAT_MS = 2000;
 const EDIT_TOOLS = ["write", "edit", "patch", "apply_patch", "multiedit"];
+
+// How much of a text is searched for secrets before it is cut for storage. Far more than any cut below, so a key that
+// starts inside the kept part is seen whole.
+const SCAN_CHARS = 8192;
+
+// `text` cut to `limit`, or "[redacted]". Checked before the cut: half a key no longer looks like one.
+function shortText(text, limit) {
+	const scan = text.slice(0, SCAN_CHARS);
+	return C.hasSecret(scan) || NAMED_SECRET.some((shape) => shape.test(scan)) ? "[redacted]" : scan.slice(0, limit);
+}
 
 // A short, secret-free description of a tool call's input: the command, the file, the skill.
 function inputSummary(name, input) {
@@ -169,8 +294,7 @@ function inputSummary(name, input) {
 			text = "";
 		}
 	}
-	text = text.replace(/\s+/g, " ").trim().slice(0, 140);
-	return C.hasSecret(text) ? "[redacted]" : text;
+	return shortText(text.slice(0, SCAN_CHARS).replace(/\s+/g, " ").trim(), 140);
 }
 
 // The last line of a failed call's output or its error message, secret-free.
@@ -180,12 +304,18 @@ function errorSummary(data) {
 	const lines = String(out).split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "" && !/^exit(\s*code)?\s*[=:]/i.test(l));
 	// A tool error's first line is its headline; the rest can quote the file (an edit whose text was not found).
 	if (err !== "") {
-		const head = (lines[0] ?? "").slice(0, 160);
-		return C.hasSecret(head) ? "[redacted]" : head;
+		return shortText(lines[0] ?? "", 160);
 	}
-	const line = (lines.find((l) => /fail|error|fatal|denied|not found|cannot|can't|invalid|missing|refused|no such/i.test(l)) ?? lines[lines.length - 1] ?? "").slice(0, 160);
-	return C.hasSecret(line) ? "[redacted]" : line;
+	const line = lines.find((l) => /fail|error|fatal|denied|not found|cannot|can't|invalid|missing|refused|no such/i.test(l)) ?? lines[lines.length - 1] ?? "";
+	return shortText(line, 160);
 }
+
+// The part of a tracked event the tracker reads, for the trip from a window to the app half: a call that worked can
+// carry a whole file or page as its output, which nobody reads.
+C.compact = function compact(type, data) {
+	if (type !== "session.tool.success" || exitFailure(data)) return data;
+	return { sessionID: data.sessionID, id: data.id };
+};
 
 function callOf(e, id) {
 	return e.calls.find((c) => c.id === id) ?? { id, name: "", input: "" };
@@ -214,7 +344,7 @@ function entryOf(state, sessionId) {
 
 function withEntry(state, sessionId, entry, now) {
 	const sessions = { ...state.sessions, [sessionId]: { ...entry, at: now } };
-	const ids = Object.keys(sessions);
+	const ids = sessionId in state.sessions ? [] : Object.keys(sessions);
 	if (ids.length > C.SESSION_LIMIT) {
 		ids.sort((a, b) => (sessions[a].at ?? 0) - (sessions[b].at ?? 0));
 		for (const id of ids.slice(0, ids.length - C.SESSION_LIMIT)) delete sessions[id];
@@ -288,6 +418,8 @@ C.track = function track(state, type, data, now) {
 	if (type === "session.skill.activated") {
 		const name = typeof data.name === "string" && data.name !== "" ? data.name : typeof data.id === "string" ? data.id : "";
 		if (name === "") return state;
+		// Two windows on one server pass on the same event, and this one carries no id of its own to tell them apart.
+		if (e.skills.includes(name) && isTable(state.usage[name]) && now - (state.usage[name].last ?? 0) < REPEAT_MS) return state;
 		return useSkill(state, sessionId, e, name, now);
 	}
 	if (type === "session.prompted" || type === "session.user.message" || type === "session.inbox.enqueued") {
@@ -318,10 +450,30 @@ C.due = function due(state, sessionId, prefs, now) {
 	return null;
 };
 
-// The counters start again after a review (manual or automatic); the skills loaded are kept for the next one.
-C.markReviewed = function markReviewed(state, sessionId, now) {
+// After a review. `used` is the session's entry as the reviewer got it: only that is subtracted, so what the session
+// did meanwhile still counts; without it every counter starts again. The skills loaded are kept for the next one.
+C.markReviewed = function markReviewed(state, sessionId, now, used) {
 	const e = entryOf(state, sessionId);
-	return withEntry(state, sessionId, { ...e, tools: 0, failures: 0, open: 0, recovered: 0, corrections: 0, failed: [], lastReviewAt: now, reviews: e.reviews + 1 }, now);
+	const u = isTable(used) ? used : e;
+	const left = (key) => Math.max(0, e[key] - (u[key] ?? 0));
+	const known = Array.isArray(u.failed) ? u.failed.map((f) => JSON.stringify(f)) : [];
+	const failed = e.failed.filter((f) => !known.includes(JSON.stringify(f)));
+	return withEntry(state, sessionId, {
+		...e,
+		tools: left("tools"),
+		failures: left("failures"),
+		recovered: left("recovered"),
+		corrections: left("corrections"),
+		open: failed.length > 0 ? e.open : 0,
+		failed,
+		lastReviewAt: now,
+		reviews: e.reviews + 1,
+	}, now);
+};
+
+// A review that failed taught nothing: its evidence stays for the next try, which waits like any other review.
+C.markAttempted = function markAttempted(state, sessionId, now) {
+	return withEntry(state, sessionId, { ...entryOf(state, sessionId), lastReviewAt: now }, now);
 };
 
 // The session's failures as prompt lines: "- shell `node build.js` → BUILD FAILED: … | then worked: write build.config.json".
@@ -344,6 +496,24 @@ C.undoneLines = function undoneLines(state, limit) {
 		}
 	}
 	return out;
+};
+
+// Whether session `id` is one of Evolve's own forks. info: the host's session, or undefined.
+C.isReviewer = function isReviewer(state, id, info) {
+	if (state.reviewers.includes(id)) return true;
+	const meta = isTable(info) && isTable(info.metadata) ? info.metadata : undefined;
+	return meta !== undefined && isTable(meta.evolve) && meta.evolve.reviewer === true;
+};
+
+// Why a session takes no part, or undefined. Subagent sessions, bots (Bots keeps its own memory) and OpenCode's memory
+// maintenance are not reviewed.
+C.skipReason = function skipReason(state, id, info) {
+	if (C.isReviewer(state, id, info)) return "reviewer";
+	if (!isTable(info)) return undefined;
+	if (typeof info.parentId === "string" && info.parentId !== "") return "child";
+	if (typeof info.agent === "string" && info.agent.startsWith("bot-")) return "bot";
+	if (isTable(info.metadata) && info.metadata.homeMemoryMaintenance === true) return "maintenance";
+	return undefined;
 };
 
 C.addReviewer = function addReviewer(state, id) {
@@ -569,6 +739,77 @@ C.reviewerTurn = function reviewerTurn(newestFirst, after) {
 	return { state: "done", text: "" };
 };
 
+// --- Which files a reviewer edited ----------------------------------------------------------------------------------
+
+// `path` with "." and ".." resolved and forward slashes; undefined when it climbs above its start.
+function normalPath(path) {
+	const text = String(path).replace(/\\/g, "/");
+	const root = /^([A-Za-z]:)?\//.exec(text);
+	const out = [];
+	for (const part of text.slice(root ? root[0].length : 0).split("/")) {
+		if (part === "" || part === ".") continue;
+		if (part !== "..") out.push(part);
+		else if (out.length === 0) return undefined;
+		else out.pop();
+	}
+	return (root ? root[0] : "") + out.join("/");
+}
+
+// A path a tool was given, relative to the skills folder: "" when it is outside, undefined when it cannot be told.
+C.skillPath = function skillPath(path, place) {
+	const absolute = (p) => /^([A-Za-z]:)?[\\/]/.test(p);
+	const fold = (p) => (place.windows ? p.toLowerCase() : p);
+	if (typeof path !== "string" || path === "") return undefined;
+	const root = normalPath(place.root) + "/";
+	const full = absolute(path) ? path : typeof place.directory === "string" && absolute(place.directory) ? place.directory + "/" + path : undefined;
+	if (full === undefined) {
+		// The session's folder is unknown. The agent may edit through a relative path only when it names at least the
+		// last three folders of the skills folder (agentFile).
+		const rel = normalPath(path);
+		const tail = "/" + root.split("/").slice(-4).join("/");
+		const at = rel === undefined ? -1 : fold("/" + rel).indexOf(fold(tail));
+		if (at < 0) return undefined;
+		const rest = ("/" + rel).slice(at + tail.length);
+		return rest.replace(/^\/+/, "");
+	}
+	const value = normalPath(full);
+	if (value === undefined) return "";
+	return fold(value).startsWith(fold(root)) ? value.slice(root.length) : "";
+};
+
+// The files the reviewer's turn wrote, from its session's messages (any order) newer than `after`:
+// { rels: { "<path>": true }, complete }. Paths are lower case on Windows (editedKey). complete is false when an edit
+// names no path that can be resolved: then a change that is not in rels may still be the reviewer's.
+C.editedKey = (rel, windows) => (windows ? String(rel).toLowerCase() : String(rel));
+C.editedFiles = function editedFiles(messages, after, place) {
+	const rels = {};
+	let complete = true;
+	for (const message of Array.isArray(messages) ? messages : []) {
+		if (!isTable(message) || String(message.id ?? "") <= String(after ?? "")) continue;
+		const parts = Array.isArray(message.content) ? message.content : Array.isArray(message.parts) ? message.parts : [];
+		for (const part of parts) {
+			if (!isTable(part) || part.type !== "tool" || !EDIT_TOOLS.includes(part.name ?? part.tool)) continue;
+			const state = isTable(part.state) ? part.state : {};
+			// A refused or failed call wrote nothing.
+			if ((state.status ?? part.status) === "error" || (state.status ?? part.status) === "failed") continue;
+			const input = isTable(state.input) ? state.input : isTable(part.input) ? part.input : {};
+			const paths = [];
+			for (const key of ["filePath", "path"]) if (typeof input[key] === "string") paths.push(input[key]);
+			for (const key of ["patchText", "patch"]) {
+				if (typeof input[key] !== "string") continue;
+				for (const m of input[key].matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$/gm)) paths.push(m[1]);
+			}
+			if (paths.length === 0) complete = false;
+			for (const path of paths) {
+				const rel = C.skillPath(path, place);
+				if (rel === undefined) complete = false;
+				else if (rel !== "") rels[C.editedKey(rel, place.windows)] = true;
+			}
+		}
+	}
+	return { rels, complete };
+};
+
 // --- Checking what the reviewer changed ----------------------------------------------------------------------------
 
 // snapshot: { "<rel path>": "<hash>" }. Returns [{ rel, kind: "added" | "changed" | "deleted" }], sorted by path.
@@ -609,6 +850,16 @@ const SECRET_SHAPES = [
 	/\b[a-z][a-z0-9+.-]*:\/\/[^\s:\/@]+:[^\s@\/]+@/i,
 	/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./,
 ];
+// A value given a secret's name on a command line. Only for the summaries of calls Evolve keeps: in a skill, a line
+// such as API_KEY=<yours> is documentation. A variable or a placeholder is not a value.
+const VALUE = "[\"']?(?![$<{%*\\[])[^\\s\"'`]{4,}";
+const NAMED_SECRET = [
+	new RegExp("(^|[\\s\"'`;&|(])--?(?:password|passwd|pass|token|secret|api-?key|auth)(?:\\s+|=)" + VALUE, "i"),
+	new RegExp("\\b(?:proxy-)?authorization[\"']?\\s*[:=]\\s*[\"']?(?:(?:bearer|basic|token|digest)\\s+)?" + VALUE, "i"),
+	new RegExp("\\b(?:[A-Z0-9_]*_)?(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD)[\"']?\\s*=\\s*" + VALUE),
+	/\s(?:-u|--user)[\s=]+["']?[^\s:"'$]+:[^\s"'$]+/,
+];
+
 C.hasSecret = function hasSecret(text) {
 	const value = String(text ?? "");
 	return SECRET_SHAPES.some((shape) => shape.test(value));
@@ -650,11 +901,13 @@ C.frontmatter = function frontmatter(text) {
 };
 
 // Why a change must be put back ([] when it may stay). before/after are the file's texts ("" when absent).
+// change.large: the file is over MAX_FILE_BYTES and its text was not read.
 C.checkChange = function checkChange(change, before, after) {
 	const reasons = [];
 	const rel = String(change.rel ?? "");
 	if (change.kind === "deleted") return ["deleted"];
 	if (!/\.md$/i.test(rel) || C.skillOf(rel) === "") reasons.push("type");
+	if (change.large === true) return reasons.concat("size");
 	if (String(after).length > C.MAX_FILE_CHARS) reasons.push("size");
 	const added = C.addedLines(before, after).join("\n");
 	if (C.hasSecret(added)) reasons.push("secret");
@@ -669,45 +922,65 @@ C.checkChange = function checkChange(change, before, after) {
 	return reasons;
 };
 
+// More edits than this between two versions show as one block removed and one added: the search keeps a row per edit.
+const MAX_EDITS = 400;
+
+// The shortest edit script from a to b (Myers): its cost follows the number of edits, not the size of the file.
+// Returns [{ op, text }] or undefined past MAX_EDITS.
+function editScript(a, b) {
+	const n = a.length;
+	const m = b.length;
+	const max = Math.min(n + m, MAX_EDITS);
+	const mid = max + 1;
+	const far = new Array(2 * max + 3).fill(0);
+	const rows = [];
+	const down = (row, at, k, d) => k === -d || (k !== d && row[at + k - 1] < row[at + k + 1]);
+	let edits = -1;
+	for (let d = 0; d <= max && edits < 0; d++) {
+		rows.push(far.slice(mid - d - 1, mid + d + 2));
+		for (let k = -d; k <= d; k += 2) {
+			let x = down(far, mid, k, d) ? far[mid + k + 1] : far[mid + k - 1] + 1;
+			while (x < n && x - k < m && a[x] === b[x - k]) x++;
+			far[mid + k] = x;
+			if (x >= n && x - k >= m) {
+				edits = d;
+				break;
+			}
+		}
+	}
+	if (edits < 0) return undefined;
+	const out = [];
+	let x = n;
+	let y = m;
+	for (let d = edits; d >= 0; d--) {
+		const row = rows[d];
+		const k = x - y;
+		const from = down(row, d + 1, k, d) ? k + 1 : k - 1;
+		const px = d === 0 ? 0 : row[d + 1 + from];
+		const py = d === 0 ? 0 : px - from;
+		while (x > px && y > py) {
+			out.push({ op: " ", text: a[--x] });
+			y--;
+		}
+		if (d > 0) out.push(x > px ? { op: "-", text: a[--x] } : { op: "+", text: b[--y] });
+	}
+	return out.reverse();
+}
+
 // A compact line diff for display: [{ op: " " | "+" | "-", text }], with unchanged runs cut to `context` lines.
 C.lineDiff = function lineDiff(before, after, context) {
 	const a = String(before ?? "").split(/\r?\n/);
 	const b = String(after ?? "").split(/\r?\n/);
 	const ctxLines = typeof context === "number" ? context : 2;
-	// Trim the common head and tail, then an LCS over what is left (bounded so a huge rewrite stays cheap).
+	// Trim the common head and tail, then the shortest edit script over what is left.
 	let head = 0;
 	while (head < a.length && head < b.length && a[head] === b[head]) head++;
 	let tail = 0;
 	while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
 	const am = a.slice(head, a.length - tail);
 	const bm = b.slice(head, b.length - tail);
-	let middle;
-	if (am.length * bm.length > 250000) {
-		middle = am.map((text) => ({ op: "-", text })).concat(bm.map((text) => ({ op: "+", text })));
-	} else {
-		const dp = Array.from({ length: am.length + 1 }, () => new Array(bm.length + 1).fill(0));
-		for (let i = am.length - 1; i >= 0; i--) {
-			for (let j = bm.length - 1; j >= 0; j--) {
-				dp[i][j] = am[i] === bm[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-			}
-		}
-		middle = [];
-		let i = 0;
-		let j = 0;
-		while (i < am.length && j < bm.length) {
-			if (am[i] === bm[j]) {
-				middle.push({ op: " ", text: am[i] });
-				i++;
-				j++;
-			} else if (dp[i + 1][j] >= dp[i][j + 1]) {
-				middle.push({ op: "-", text: am[i++] });
-			} else {
-				middle.push({ op: "+", text: bm[j++] });
-			}
-		}
-		while (i < am.length) middle.push({ op: "-", text: am[i++] });
-		while (j < bm.length) middle.push({ op: "+", text: bm[j++] });
-	}
+	const middle = editScript(am, bm)
+		?? am.map((text) => ({ op: "-", text })).concat(bm.map((text) => ({ op: "+", text })));
 	const all = a.slice(0, head).map((text) => ({ op: " ", text })).concat(middle, a.slice(a.length - tail).map((text) => ({ op: " ", text })));
 	// Keep `context` unchanged lines around each change; mark cuts with { op: "…" }.
 	const keep = all.map(() => false);
@@ -726,6 +999,15 @@ C.lineDiff = function lineDiff(before, after, context) {
 		}
 	});
 	return out;
+};
+
+// How many lines a change adds and removes (as multisets: a moved line is neither).
+C.changeStats = function changeStats(before, after) {
+	if (before === "" || after === "") {
+		const lines = (text) => (text === "" ? 0 : String(text).replace(/\r?\n$/, "").split(/\r?\n/).length);
+		return { added: lines(after), removed: lines(before) };
+	}
+	return { added: C.addedLines(before, after).length, removed: C.addedLines(after, before).length };
 };
 
 C.diffStats = function diffStats(lines) {
@@ -781,7 +1063,22 @@ C.seedCurator = function seedCurator(state, now) {
 C.curatorDue = function curatorDue(state, prefs, now) {
 	if (!prefs.curator) return false;
 	const last = state.curator.last ?? 0;
-	return last > 0 && now - last >= C.CURATOR_INTERVAL_MS;
+	return last > 0 && now - last >= C.CURATOR_INTERVAL_MS && now >= (state.curator.retryAt ?? 0);
+};
+
+// A pass that stopped before it did anything stays due, but not at the end of every turn: it is tried again after an
+// hour, then two, up to a day.
+C.curatorFailed = function curatorFailed(state, now) {
+	const fails = (state.curator.fails ?? 0) + 1;
+	return { ...state, curator: { ...state.curator, fails, retryAt: now + Math.min(24, 2 ** (fails - 1)) * 60 * 60 * 1000 } };
+};
+
+// A skill that just received merged content is in use again: its unused clock restarts.
+C.renewSkills = function renewSkills(state, names, now) {
+	if (names.length === 0) return state;
+	const firstSeen = { ...state.firstSeen };
+	for (const name of names) if (C.validSkillName(name)) firstSeen[name] = now;
+	return { ...state, firstSeen };
 };
 
 // inventory: [{ name, description, files, bytes }] from files.inventory. Returns the state with first-seen clocks
@@ -902,8 +1199,10 @@ C.markCurated = function markCurated(state, now) {
 // --- Ledger --------------------------------------------------------------------------------------------------------
 
 // run: { id, at, sessionId, sessionTitle, reason ("curator" for the curator), summary, changes: [{ rel, kind
-// ("added" | "changed" | "archived"), status: "kept" | "reverted" | "undone", reasons?, added?, removed?, hash?,
-// archive? }] }. An archived skill's rel is "<name>/" and its archive the id files.unarchive takes. Newest first, capped; returns the ids of runs that fell off (their backups go).
+// ("added" | "changed" | "deleted" | "archived"), status, reasons?, added?, removed?, hash?, archive? }] }. status is
+// "kept", "reverted", "undone" or "unsafe" (it breaks a rule and could not be put back). An archived skill's rel is
+// "<name>/" and its archive the id files.unarchive takes. Newest first, capped; returns the ids of runs that fell off
+// (their backups go).
 C.addRun = function addRun(state, run) {
 	const ledger = [run].concat(state.ledger);
 	const dropped = ledger.slice(C.LEDGER_LIMIT).map((r) => r.id);
@@ -915,8 +1214,9 @@ C.addRun = function addRun(state, run) {
 	return { state: { ...state, ledger: ledger.slice(0, C.LEDGER_LIMIT), stats }, dropped };
 };
 
-// A review that changed nothing still counts in the statistics, but leaves no ledger entry.
-C.countReview = function countReview(state) {
+// A review that changed nothing still counts in the statistics, but leaves no ledger entry (addRun counts the others).
+C.countReviewed = function countReviewed(state, changes) {
+	if (changes.length > 0) return state;
 	return { ...state, stats: { ...state.stats, reviews: (state.stats.reviews ?? 0) + 1 } };
 };
 
@@ -929,12 +1229,15 @@ C.setChangeStatus = function setChangeStatus(state, runId, rel, status) {
 	};
 };
 
-// Undo is newest first per file: a change can be undone only while no later kept change touched the same file.
+// A change that is in the skills folder now: kept, or breaking a rule and not put back ("unsafe").
+C.isLive = (change) => change.status === "kept" || change.status === "unsafe";
+
+// Undo is newest first per file: a change can be undone only while no later live change touched the same file.
 C.canUndo = function canUndo(state, runId, rel) {
 	for (const run of state.ledger) {
 		const change = run.changes.find((c) => c.rel === rel);
-		if (run.id === runId) return !!change && change.status === "kept";
-		if (change && change.status === "kept") return false;
+		if (run.id === runId) return !!change && C.isLive(change);
+		if (change && C.isLive(change)) return false;
 	}
 	return false;
 };
@@ -946,6 +1249,8 @@ C.newId = function newId(prefix) {
 // --- Base64 / UTF-8 (Psychoscript has no Buffer, btoa or TextDecoder) ---------------------------------------------
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const SIXBITS = {};
+for (let i = 0; i < ALPHABET.length; i++) SIXBITS[ALPHABET[i]] = i;
 
 function utf8Encode(text) {
 	const out = [];
@@ -980,11 +1285,10 @@ C.fromBase64 = function fromBase64(b64) {
 	if (clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) return undefined;
 	const bytes = [];
 	for (let i = 0; i < clean.length; i += 4) {
-		const v = [0, 1, 2, 3].map((j) => (clean[i + j] === "=" ? -1 : ALPHABET.indexOf(clean[i + j])));
-		const n = (v[0] << 18) | (v[1] << 12) | (Math.max(v[2], 0) << 6) | Math.max(v[3], 0);
+		const n = (SIXBITS[clean[i]] << 18) | (SIXBITS[clean[i + 1]] << 12) | ((SIXBITS[clean[i + 2]] ?? 0) << 6) | (SIXBITS[clean[i + 3]] ?? 0);
 		bytes.push((n >> 16) & 255);
-		if (v[2] !== -1) bytes.push((n >> 8) & 255);
-		if (v[3] !== -1) bytes.push(n & 255);
+		if (clean[i + 2] !== "=") bytes.push((n >> 8) & 255);
+		if (clean[i + 3] !== "=") bytes.push(n & 255);
 	}
 	let out = "";
 	let i = 0;
@@ -1035,21 +1339,25 @@ C.overBudget = function overBudget(changes) {
 
 // --- What the reviewer could not do ----------------------------------------------------------------------------------
 
-// The reviewer's own session events, kept apart from the user's sessions: rec = { calls: { id: { name, input } },
-// refused: [{ tool, target, error }] }. A refused or failed edit (or any call the permissions denied) is recorded, so
+// The reviewer's own session events, kept apart from the user's sessions: rec = { calls: { id: { name, target } or
+// { over: true } once it ended }, refused: [{ tool, target, error }] }. A refused or failed edit (or any call the permissions denied) is recorded, so
 // the panel can show it beside a summary that may claim the edit happened.
 C.REFUSED_LIMIT = 6;
 C.trackReviewer = function trackReviewer(rec, type, data) {
 	const r = isTable(rec) ? rec : { calls: {}, refused: [] };
 	if (!isTable(data) || typeof data.id !== "string") return r;
-	const call = r.calls[data.id] ?? { name: "", input: undefined };
+	const call = r.calls[data.id] ?? { name: "", target: "" };
+	// Each window passes on the same events: a call that ended is not read again.
+	if (call.over) return r;
 	if (type === "session.tool.input.started" && typeof data.name === "string") return { ...r, calls: { ...r.calls, [data.id]: { ...call, name: data.name } } };
-	if (type === "session.tool.called") return { ...r, calls: { ...r.calls, [data.id]: { ...call, input: data.input } } };
-	if (type !== "session.tool.failed") return r;
+	if (type === "session.tool.called") return { ...r, calls: { ...r.calls, [data.id]: { ...call, target: inputSummary(call.name, data.input) } } };
+	if (type !== "session.tool.failed" && type !== "session.tool.success") return r;
+	const calls = { ...r.calls, [data.id]: { over: true } };
+	if (type === "session.tool.success") return { ...r, calls };
 	const error = errorSummary(data);
-	if (!EDIT_TOOLS.includes(call.name) && !/permission|denied|not allowed|rejected/i.test(error)) return r;
-	const entry = { tool: call.name || "tool", target: inputSummary(call.name, call.input), error };
-	return { ...r, refused: r.refused.concat(entry).slice(-C.REFUSED_LIMIT) };
+	if (!EDIT_TOOLS.includes(call.name) && !/permission|denied|not allowed|rejected/i.test(error)) return { ...r, calls };
+	const entry = { tool: call.name || "tool", target: call.target, error };
+	return { calls, refused: r.refused.concat(entry).slice(-C.REFUSED_LIMIT) };
 };
 
 // One readable line for a run in the panel: the summary's first sentence that says something (the prompt asks for

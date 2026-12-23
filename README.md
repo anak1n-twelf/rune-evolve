@@ -76,7 +76,7 @@ model's quota. **It sends the conversation to that model's provider.** See [PRIV
    `%APPDATA%\rune-opencode\plugins\evolve`.
 2. In Rune, open **Settings › Extensions › Plugins**, press **Reload** and accept the one-time **Enable plugin**
    prompt.
-3. Open **Settings › Evolve** to choose the review model, lock skills or turn automatic review off.
+3. Open **Settings › Evolve** to choose the review model or turn automatic review off. Lock a skill from its card under **Details** in the panel.
 
 The full guide is in [`evolve/README.md`](evolve/README.md).
 
@@ -118,8 +118,9 @@ folder. What 0.x wrote (its `AGENTS.md` block and `evo-*` skills) stays where it
 
 | Path | What it is |
 | --- | --- |
-| `evolve/` | The plugin: `plugin.toml`, `init.js`, `core.js`, `files.js`, locales, tests, README (EN/ES), PRIVACY, CHANGELOG |
-| `evolve/init.js` | Events, reviews, the curator, the panel, the commands and Settings |
+| `evolve/` | The plugin: `plugin.toml`, `app.js`, `init.js`, `core.js`, `files.js`, locales, tests, README (EN/ES), PRIVACY, CHANGELOG |
+| `evolve/app.js` | The app half: one owner of the state, reviews, the curator and undo for every window |
+| `evolve/init.js` | The window half: events, the side panel, the composer pill, the commands and Settings |
 | `evolve/core.js` | Pure logic: when to review, prompts, change checks, diffs and state |
 | `evolve/files.js` | The PowerShell and `sh` scripts for copies, undo, archive and the agent file |
 | `evolve/locales/` | English and Spanish strings |

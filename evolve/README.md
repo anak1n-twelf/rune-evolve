@@ -46,7 +46,8 @@ library a set of class-level skills: it merges overlapping skills into one umbre
    skills, one line on what the agent will now do differently (the reviewer writes it in your language), and when.
    **Details** opens the full summary, each file with its diff and **Undo** (puts the file back as it was before
    that review; it asks first if the file changed since), and any edit the reviewer tried and was refused, marked
-   **Not applied**, so a summary can never pass a refused edit off as done. Lock skills in Settings › Evolve.
+   **Not applied**, so a summary can never pass a refused edit off as done. Lock a skill from its card under
+   Details in the panel; locked skills are listed in Settings › Evolve.
 
 ## The curator
 
@@ -103,8 +104,8 @@ and its old Store value. Remove the block by hand if you no longer want it.
 
 Run `node --test test/*.test.js` from this folder. The tests cover the event counting against the event types
 OpenCode's server emits today (including payloads captured from a live server), the change checks, the diff and
-undo bookkeeping, the full review flow through `init.js` against a fake server, and the real PowerShell or `sh`
-file scripts on a temporary home folder.
+undo bookkeeping, the review flow and recovery through `app.js` and `init.js` against a fake host (one app half
+and two windows), and the real PowerShell or `sh` file scripts on a temporary home folder.
 
 ## Files
 
@@ -112,4 +113,5 @@ file scripts on a temporary home folder.
   curator prompts, the change checks, staleness, consolidations, diffs and the change ledger.
 - `files.js`: the PowerShell / `sh` scripts for the copy before a review, file hashes, reading a change, undo, the
   skill inventory, archive and restore, and the agent file. Paths are resolved by the scripts; contents travel as base64.
-- `init.js`: events, the review, the curator, the side panel, the commands and the settings page.
+- `app.js`: the app half: one owner of the state, the reviews, the curator, undo and the pending review, for every window.
+- `init.js`: the window half: events, the side panel, the composer pill, the commands and the settings page.

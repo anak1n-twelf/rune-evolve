@@ -19,7 +19,7 @@ test("every icon name resolves to a Rune icon, never the folder fallback", () =>
   const own = new Set(fs.existsSync(path.join(root, "icons"))
     ? fs.readdirSync(path.join(root, "icons")).filter((f) => f.endsWith(".svg")).map((f) => f.slice(0, -4))
     : []);
-  const sources = ["init.js"];
+  const sources = ["init.js", "app.js"];
   const used = new Set();
   for (const file of sources) {
     const text = fs.readFileSync(path.join(root, file), "utf8");

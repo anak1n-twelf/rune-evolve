@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.0 — 2026-12-22
+
+Reliability, safety and speed update. The panel, prompts and settings look and work as before, and existing state moves over on its own.
+
+- **Undo cannot delete a file when its backup is missing:** putting a file back needs the copy taken before the review. If the copy is gone, Undo reports it and leaves the file alone; only a file the review added may be removed. Copies are checked after they are made, and what a put-back or an undo replaces is kept under `runs/<id>/replaced/`.
+- **Only the reviewer's own edits are checked:** Evolve reads which files the reviewer session edited and checks only those. Files you or another session change in the skills folder meanwhile are left alone.
+- **Interrupted reviews finish on the next start:** a review waiting for its answer is saved before the prompt. If Rune closes or reloads, the next start interrupts the reviewer, waits for it to stop and then checks the files. A timeout waits for the reviewer to stop before reading the folder.
+- **One owner for all windows:** reviews, the curator and the ledger now live once per app (the plugin's app half). Two windows can no longer start the same review twice or overwrite each other's ledger. Counters and the ledger are saved separately, quiet sessions drop old call ids, and Evolve 1.0's state is moved over and only then emptied.
+- **Less work in the background:** Evolve subscribes only to the events it reads (not to every streamed token), wakes a waiting review when its turn ends instead of polling every 3 s, loads the skill list when the panel opens rather than from drawing (with a Retry button if it fails), reads or restores files in one process instead of one per file, and remembers Settings' model list until it changes.
+- **Safety checks:** secrets are searched for in the whole text before it is shortened, and `--password`, `Authorization` and `*_KEY=` values are redacted too. A change that breaks a rule and could not be put back is shown as unsafe, is left out of the totals, and can be put back from its card. Skills can be locked and unlocked from their card in the panel.
+- **Curator:** a skill made stale by a merge gets its unused clock reset and is not archived in the same pass; a pass that fails early waits with a growing backoff before trying again.
+- **Remote servers:** a session on another computer is not reviewed or curated, since Evolve copies and checks the skills folder on this one; the panel says why.
+- **Tests** cover each of these, including recovery after a restart, two windows, concurrent folder changes and the diff bookkeeping.
+
 ## 1.0.0 — 2026-12-20
 
 A rewrite. Evolve now improves the agent's **skills** after real work, the way Hermes Agent's background skill

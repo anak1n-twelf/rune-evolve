@@ -75,7 +75,7 @@ conversación al proveedor de ese modelo.** Consulta la [privacidad](evolve/PRIV
    extrae la carpeta `evolve` en la carpeta de plugins de Rune. En Windows es
    `%APPDATA%\rune-opencode\plugins\evolve`.
 2. En Rune, abre **Ajustes › Extensiones › Plugins**, pulsa **Recargar** y acepta el aviso único **Activar plugin**.
-3. Abre **Ajustes › Evolve** para elegir el modelo de revisión, bloquear skills o desactivar la revisión automática.
+3. Abre **Ajustes › Evolve** para elegir el modelo de revisión o desactivar la revisión automática. Bloquea una skill desde su tarjeta en **Detalles**, en el panel.
 
 La guía completa está en [`evolve/README.es.md`](evolve/README.es.md).
 
@@ -118,8 +118,9 @@ las skills `evo-*`) se queda donde está.
 
 | Ruta | Qué es |
 | --- | --- |
-| `evolve/` | El plugin: `plugin.toml`, `init.js`, `core.js`, `files.js`, locales, tests, README (EN/ES), PRIVACY, CHANGELOG |
-| `evolve/init.js` | Eventos, revisiones, el curador, el panel, los comandos y los Ajustes |
+| `evolve/` | El plugin: `plugin.toml`, `app.js`, `init.js`, `core.js`, `files.js`, locales, tests, README (EN/ES), PRIVACY, CHANGELOG |
+| `evolve/app.js` | La mitad de app: un solo dueño del estado, las revisiones, el curador y deshacer para todas las ventanas |
+| `evolve/init.js` | La mitad de ventana: eventos, el panel lateral, la píldora del composer, los comandos y los Ajustes |
 | `evolve/core.js` | Lógica pura: cuándo revisar, prompts, comprobaciones, diferencias y estado |
 | `evolve/files.js` | Los scripts de PowerShell y `sh` para copias, deshacer, archivar y el archivo del agente |
 | `evolve/locales/` | Textos en inglés y español |

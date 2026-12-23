@@ -388,3 +388,143 @@ test("a tool error is summarized by its first line, not by text it quotes from t
 	r = core.trackReviewer(r, "session.tool.failed", { id: "e", error: { message: "Could not find the text to replace.\n12:    before editing, and if the user rejects the result, ask." } });
 	assert.equal(r.refused[0].error, "Could not find the text to replace.");
 });
+
+test("E10: secrets are looked for on the whole text before it is cut, and named secrets are caught", () => {
+	let s = core.emptyState();
+	const base = { sessionID: "ses_sec", assistantMessageID: "msg_s" };
+	s = core.track(s, "session.tool.input.started", { ...base, id: "c1", name: "shell" }, 1);
+	s = core.track(s, "session.tool.called", { ...base, id: "c1", input: { command: "echo " + "x".repeat(130) + " sk-" + "A".repeat(24) } }, 2);
+	s = core.track(s, "session.tool.failed", { ...base, id: "c1", error: { type: "x", message: "E".repeat(150) + " sk-" + "B".repeat(24) } }, 3);
+	assert.equal(s.sessions.ses_sec.calls[0].input, "[redacted]");
+	assert.equal(s.sessions.ses_sec.failed[0].error, "[redacted]");
+	const call = (command) => {
+		let x = core.emptyState();
+		x = core.track(x, "session.tool.input.started", { ...base, id: "c", name: "shell" }, 1);
+		x = core.track(x, "session.tool.called", { ...base, id: "c", input: { command } }, 2);
+		return x.sessions.ses_sec.calls[0].input;
+	};
+	assert.equal(call("curl --password=hunter2 https://x"), "[redacted]");
+	assert.equal(call("curl -H 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456' https://x"), "[redacted]");
+	assert.equal(call("MY_TOKEN=abcd1234 node app.js"), "[redacted]");
+	assert.notEqual(call("API_KEY=<yours> node app.js"), "[redacted]");
+	assert.notEqual(call("echo --password=$SECRET"), "[redacted]");
+});
+
+test("E2: skillPath resolves absolute, relative and escaping paths; editedFiles reads only successful edits after the anchor", () => {
+	const place = { root: "C:\\Users\\u\\.config\\opencode\\skills", directory: "C:\\Users\\u", windows: true };
+	assert.equal(core.skillPath(place.root + "\\foo\\SKILL.md", place), "foo/SKILL.md");
+	assert.equal(core.skillPath("c:\\users\\u\\.CONFIG\\opencode\\Skills\\foo\\SKILL.md", place), "foo/SKILL.md");
+	assert.equal(core.skillPath(".config\\opencode\\skills\\foo\\SKILL.md", place), "foo/SKILL.md");
+	assert.equal(core.skillPath("other\\SKILL.md", place), "");
+	assert.equal(core.skillPath("..\\outside.md", place), "");
+	const noDir = { root: place.root, windows: true };
+	assert.equal(core.skillPath("u/.config/opencode/skills/foo/SKILL.md", noDir), "foo/SKILL.md");
+	assert.equal(core.skillPath("other/u/.config/opencode/skills/foo/SKILL.md", noDir), "foo/SKILL.md");
+	assert.equal(core.skillPath(".config/opencode/skills/foo/SKILL.md", noDir), "foo/SKILL.md");
+	assert.equal(core.skillPath("opencode/skills/foo/SKILL.md", noDir), undefined);
+	const msgs = [
+		{ id: "msg_011", content: [{ type: "tool", name: "edit", state: { status: "completed", input: { filePath: place.root + "\\a\\SKILL.md" } } }] },
+		{ id: "msg_012", content: [{ type: "tool", name: "write", state: { status: "error", input: { filePath: place.root + "\\b\\SKILL.md" } } }] },
+		{ id: "msg_013", content: [{ type: "tool", name: "edit", state: { status: "completed", input: { patchText: "*** Begin Patch\n*** Update File: " + place.root + "\\c\\SKILL.md\n*** End Patch" } } }] },
+		{ id: "msg_014", content: [{ type: "tool", name: "webfetch", state: { status: "completed", input: { filePath: place.root + "\\d\\SKILL.md" } } }] },
+		{ id: "msg_015", content: [{ type: "tool", name: "write", state: { status: "completed", input: { filePath: "weird.txt" } } }] },
+	];
+	const edits = core.editedFiles(msgs, "msg_010", place);
+	assert.deepEqual(Object.keys(edits.rels).sort(), [core.editedKey("a/SKILL.md", true), core.editedKey("c/SKILL.md", true)].sort());
+	assert.equal(edits.complete, true);
+	const old = core.editedFiles([{ id: "msg_005", content: [{ type: "tool", name: "edit", state: { status: "completed", input: { filePath: place.root + "\\x\\SKILL.md" } } }] }], "msg_010", place);
+	assert.deepEqual(old, { rels: {}, complete: true });
+	const noPath = core.editedFiles([{ id: "msg_011", content: [{ type: "tool", name: "edit", state: { status: "completed", input: {} } }] }], "msg_010", place);
+	assert.equal(noPath.complete, false);
+	const partsForm = core.editedFiles([{ id: "msg_011", parts: [{ type: "tool", tool: "write", status: "completed", input: { filePath: place.root + "\\d\\SKILL.md" } }] }], "msg_010", place);
+	assert.equal(partsForm.rels[core.editedKey("d/SKILL.md", true)], true);
+	assert.equal(partsForm.complete, true);
+});
+
+test("E11: record and activity are saved apart; quiet sessions drop call ids and defaults", () => {
+	let s = core.emptyState();
+	s = core.track(s, "session.tool.input.started", { sessionID: "s1", id: "c1", name: "shell" }, 1000);
+	s = core.track(s, "session.tool.called", { sessionID: "s1", id: "c1", input: { command: "dir" } }, 1000);
+	s = core.track(s, "session.tool.success", { sessionID: "s1", id: "c1", content: [] }, 1000);
+	s = { ...s, created: ["made"], ledger: [{ id: "r1", at: 10, changes: [] }] };
+	s = core.addReviewer(s, "rev");
+	s = core.track(s, "session.prompted", { sessionID: "s2", messageID: "m1", text: "no, always use pnpm" }, 2000);
+	const record = JSON.parse(core.saveRecord(s));
+	const activity = JSON.parse(core.saveActivity(s, 5000));
+	assert.deepEqual(Object.keys(record).sort(), ["created", "curator", "ledger", "reviewers", "stats", "version"]);
+	assert.ok(!("sessions" in record) && !("usage" in record));
+	assert.ok(!("ledger" in activity) && !("created" in activity));
+	assert.equal(activity.sessions.s1.tools, 1);
+	assert.equal(activity.sessions.s1.seen[0], "c1");
+	assert.equal(activity.sessions.s1.calls.length, 1);
+	const quiet = JSON.parse(core.saveActivity(s, 5000 + core.ACTIVE_MS));
+	assert.equal(quiet.sessions.s1.seen, undefined);
+	assert.equal(quiet.sessions.s1.calls, undefined);
+	assert.equal(quiet.sessions.s1.tools, 1);
+	const joined = core.joinState(core.saveRecord(s), core.saveActivity(s, 5000));
+	assert.equal(joined.sessions.s1.tools, 1);
+	assert.equal(joined.sessions.s1.calls.length, 1);
+	assert.deepEqual(joined.ledger, s.ledger);
+	assert.ok(joined.reviewers.includes("rev"));
+	assert.equal(joined.sessions.s2.corrections, 1);
+	let a = core.emptyState();
+	a = core.track(a, "session.tool.success", { sessionID: "s1", id: "a1" }, 100);
+	a = { ...a, ledger: [{ id: "old", at: 10, changes: [] }] };
+	let b = core.emptyState();
+	b = core.track(b, "session.tool.success", { sessionID: "s1", id: "b1" }, 200);
+	b = core.track(b, "session.tool.success", { sessionID: "s2", id: "b2" }, 200);
+	b = { ...b, ledger: [{ id: "new", at: 20, changes: [] }] };
+	const merged = core.mergeStates(a, b);
+	assert.equal(merged.sessions.s1.at, 200);
+	assert.equal(merged.sessions.s1.tools, 1);
+	assert.deepEqual(merged.ledger.map((r) => r.id).sort(), ["new", "old"]);
+	assert.equal(core.isOldState(core.saveState(a)), true);
+	assert.equal(core.isOldState(""), false);
+});
+
+test("diff: every line is reconstructed and the edit count is minimal", () => {
+	const strip = (lines, side) => lines.filter((l) => l.op === " " || l.op === side).map((l) => l.text);
+	const lcs = (a, b) => {
+		const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+		for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+		return dp[0][0];
+	};
+	let seed = 7;
+	const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % 5;
+	for (let t = 0; t < 40; t++) {
+		const a = Array.from({ length: 8 + (t % 3) }, () => String(rnd()));
+		const b = Array.from({ length: 8 + (t % 4) }, () => String(rnd()));
+		const out = core.lineDiff(a.join("\n"), b.join("\n"), 1000);
+		assert.deepEqual(strip(out, "-"), a);
+		assert.deepEqual(strip(out, "+"), b);
+		assert.equal(out.filter((l) => l.op === "-" || l.op === "+").length, a.length + b.length - 2 * lcs(a, b));
+	}
+	const big = Array.from({ length: 1200 }, (_, i) => "line " + i).join("\n");
+	const t0 = Date.now();
+	const d = core.lineDiff(big, big.replace("line 600", "changed"), 2);
+	assert.ok(Date.now() - t0 < 500);
+	assert.ok(d.some((l) => l.op === "+" && l.text === "changed"));
+});
+test("E16: markReviewed subtracts only what the reviewer saw; markAttempted keeps the evidence", () => {
+	let s = core.emptyState();
+	for (let i = 0; i < 4; i++) s = core.track(s, "session.tool.success", { sessionID: "ses_u", id: "a" + i }, 1);
+	s = core.track(s, "session.tool.failed", { sessionID: "ses_u", id: "a4", error: { message: "boom" } }, 1);
+	const used = s.sessions.ses_u;
+	// These arrived while the reviewer was working.
+	s = core.track(s, "session.tool.success", { sessionID: "ses_u", id: "b1" }, 2);
+	s = core.track(s, "session.tool.success", { sessionID: "ses_u", id: "b2" }, 2);
+	s = core.track(s, "session.tool.failed", { sessionID: "ses_u", id: "b3", error: { message: "later failure" } }, 2);
+	s = core.track(s, "session.prompted", { sessionID: "ses_u", messageID: "m1", text: "no, always x" }, 3);
+	const after = core.markReviewed(s, "ses_u", 30, used);
+	assert.equal(after.sessions.ses_u.tools, 3);
+	assert.equal(after.sessions.ses_u.failures, 1);
+	assert.equal(after.sessions.ses_u.corrections, 1);
+	assert.equal(after.sessions.ses_u.failed.length, 1);
+	assert.equal(after.sessions.ses_u.failed[0].error, "later failure");
+	assert.equal(after.sessions.ses_u.reviews, 1);
+	const attempted = core.markAttempted(after, "ses_u", 40);
+	assert.equal(attempted.sessions.ses_u.tools, 3);
+	assert.equal(attempted.sessions.ses_u.corrections, 1);
+	assert.equal(attempted.sessions.ses_u.lastReviewAt, 40);
+	assert.equal(attempted.sessions.ses_u.reviews, 1);
+});
