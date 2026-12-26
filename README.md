@@ -113,7 +113,8 @@ Install the Evolve plugin for OpenCode Rune on this Windows machine.
    %USERPROFILE%\.config\opencode (skills, agents, AGENTS.md); Evolve writes its own reviewer agent file there.
 4. Do not start, restart or reconfigure Rune. Report the installed version and tell me to confirm Evolve when
    OpenCode Desktop asks for its capabilities, and to reload it in Settings > Extensions > Plugins or restart Rune
-   if it does not appear.
+   if it does not appear. Also tell me that Evolve edits my skills automatically (with Undo) unless I turn automatic
+   review off in Settings > Evolve.
 
 If anything fails, stop and show me the error.
 ```
