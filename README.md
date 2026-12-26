@@ -83,7 +83,8 @@ skills under `<data>/archive/`, and Evolve's settings and change ledger in Rune'
 [PRIVACY](evolve/PRIVACY.md) to remove them.
 
 **Coming from the zip or a manual copy?** Remove `%APPDATA%\rune-opencode\plugins\evolve` before installing the
-package: OpenCode rejects a second plugin with the same ID.
+package. If both are present, OpenCode loads the local copy without any error, and the package and its updates
+are not used until that copy is removed.
 
 ### Manual install (zip)
 
@@ -105,8 +106,8 @@ to the block.
 Install the Evolve plugin for OpenCode Rune on this Windows machine.
 
 1. Check for an older manual copy at %APPDATA%\rune-opencode\plugins\evolve. If it is a junction or reparse point,
-   stop and tell me: it is a development checkout. If it is a normal folder, stop and ask me before removing it; the
-   package fails with a duplicate plugin ID while it exists.
+   stop and tell me: it is a development checkout. If it is a normal folder, stop and ask me before removing it; while both exist,
+   OpenCode loads that folder instead of the package.
 2. Run: opencode plugin add github:anak1n-twelf/rune-evolve#main
    If opencode is not on PATH, use the opencode CLI shipped with OpenCode Rune.
 3. Do not edit other plugins or other entries in opencode.json, and do not change anything under

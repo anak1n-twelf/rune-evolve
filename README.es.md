@@ -84,7 +84,8 @@ carpeta. El agente revisor `<config>/agents/evolve.md`, las copias y las copias 
 almacén de plugins de Rune también se quedan; consulta [PRIVACY](evolve/PRIVACY.md) para borrarlos.
 
 **¿Vienes del zip o de una copia manual?** Borra `%APPDATA%\rune-opencode\plugins\evolve` antes de instalar el
-paquete: OpenCode rechaza un segundo plugin con el mismo ID.
+paquete. Si están las dos, OpenCode carga la copia local sin dar ningún error, y el
+paquete y sus actualizaciones no se usan hasta que quites esa copia.
 
 ### Instalación manual (zip)
 
@@ -105,8 +106,8 @@ de copiar al bloque.
 Install the Evolve plugin for OpenCode Rune on this Windows machine.
 
 1. Check for an older manual copy at %APPDATA%\rune-opencode\plugins\evolve. If it is a junction or reparse point,
-   stop and tell me: it is a development checkout. If it is a normal folder, stop and ask me before removing it; the
-   package fails with a duplicate plugin ID while it exists.
+   stop and tell me: it is a development checkout. If it is a normal folder, stop and ask me before removing it; while both exist,
+   OpenCode loads that folder instead of the package.
 2. Run: opencode plugin add github:anak1n-twelf/rune-evolve#main
    If opencode is not on PATH, use the opencode CLI shipped with OpenCode Rune.
 3. Do not edit other plugins or other entries in opencode.json, and do not change anything under

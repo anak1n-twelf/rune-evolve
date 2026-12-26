@@ -108,8 +108,8 @@ archive, settings and ledger live outside the package folder, which changes on e
 
 The zip from the latest release is the manual alternative: extract the `evolve` folder into
 `%APPDATA%\rune-opencode\plugins\evolve`, press **Reload** in **Settings › Extensions › Plugins** and accept the
-one-time **Enable plugin** prompt. Remove that copy before installing the package: OpenCode rejects a second plugin
-with the same ID.
+one-time **Enable plugin** prompt. Remove that copy before installing the package. If both are present, OpenCode loads the local copy without any error, and the package and its updates
+are not used until that copy is removed.
 
 ## Requirements
 

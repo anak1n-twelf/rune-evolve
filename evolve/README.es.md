@@ -116,8 +116,8 @@ que cambia en cada actualización.
 
 El zip de la última versión es la alternativa manual: extrae la carpeta `evolve` en
 `%APPDATA%\rune-opencode\plugins\evolve`, pulsa **Recargar** en **Ajustes › Extensiones › Plugins** y acepta el
-aviso único **Activar plugin**. Borra esa copia antes de instalar el paquete: OpenCode rechaza un segundo plugin con
-el mismo ID.
+aviso único **Activar plugin**. Borra esa copia antes de instalar el paquete. Si están las dos, OpenCode carga la copia local sin dar ningún error, y el
+paquete y sus actualizaciones no se usan hasta que quites esa copia.
 
 ## Requisitos
 
