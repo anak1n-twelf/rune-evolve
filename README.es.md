@@ -62,14 +62,31 @@ conversación al proveedor de ese modelo.** Consulta la [privacidad](evolve/PRIV
 
 ## Instalación
 
+```sh
+opencode plugin add github:anak1n-twelf/rune-evolve#main
+```
+
 ### Requisitos
 
 - **Windows o Linux.**
 - **OpenCode Rune** con plugins de JavaScript (contrato 1.22 o posterior).
 - La carpeta de configuración de OpenCode debe existir (`%USERPROFILE%\.config\opencode` en Windows,
-  `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` en Linux); Evolve no la crea.
+  `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` en Linux); Evolve no la crea. Las skills están en su carpeta `skills`.
 
-### Pasos
+Con `#main`, OpenCode Desktop comprueba si hay actualizaciones al iniciarse y cada 24 horas, las instala y recarga el
+plugin. En el primer inicio, confirma Evolve cuando OpenCode Desktop pida sus capacidades. Abre **Ajustes › Evolve**
+para elegir el modelo de revisión o desactivar la revisión automática; bloquea una skill desde su tarjeta en
+**Detalles**, en el panel.
+
+Quita el paquete con `opencode plugin remove github:anak1n-twelf/rune-evolve#main`. Tus skills se quedan en su
+carpeta. El agente revisor `<config>/agents/evolve.md`, las copias y las copias de seguridad para deshacer en
+`<data>/runs/`, las skills archivadas en `<data>/archive/` y los ajustes y el registro de cambios de Evolve en el
+almacén de plugins de Rune también se quedan; consulta [PRIVACY](evolve/PRIVACY.md) para borrarlos.
+
+**¿Vienes del zip o de una copia manual?** Borra `%APPDATA%\rune-opencode\plugins\evolve` antes de instalar el
+paquete: OpenCode rechaza un segundo plugin con el mismo ID.
+
+### Instalación manual (zip)
 
 1. Descarga `evolve-*.zip` de la [última versión](https://github.com/anak1n-twelf/rune-evolve/releases/latest) y
    extrae la carpeta `evolve` en la carpeta de plugins de Rune. En Windows es
@@ -87,32 +104,34 @@ de copiar al bloque.
 ```text
 Install the Evolve plugin for OpenCode Rune on this Windows machine.
 
-Source: https://github.com/anak1n-twelf/rune-evolve (latest release)
-Target: %APPDATA%\rune-opencode\plugins\evolve
+1. Check for an older manual copy at %APPDATA%\rune-opencode\plugins\evolve. If it is a junction or reparse point,
+   stop and tell me: it is a development checkout. If it is a normal folder, stop and ask me before removing it; the
+   package fails with a duplicate plugin ID while it exists.
+2. Run: opencode plugin add github:anak1n-twelf/rune-evolve#main
+   If opencode is not on PATH, use the opencode CLI shipped with OpenCode Rune.
+3. Do not edit other plugins or other entries in opencode.json, and do not change anything under
+   %USERPROFILE%\.config\opencode (skills, agents, AGENTS.md); Evolve writes its own reviewer agent file there.
+4. Do not start, restart or reconfigure Rune. Report the installed version and tell me to confirm Evolve when
+   OpenCode Desktop asks for its capabilities, and to reload it in Settings > Extensions > Plugins or restart Rune
+   if it does not appear.
 
-1. Read the latest release with the GitHub API. Download the asset named evolve-*.zip to a temp folder.
-2. Check that the zip contains evolve/plugin.toml and evolve/init.js, and read the version from plugin.toml.
-3. If the target exists and is a junction or reparse point, stop and tell me: that is a development checkout and
-   I should update it with git pull instead. Do not replace it.
-4. If the target exists as a normal folder, copy it to %APPDATA%\rune-opencode\plugin-backups\evolve-<timestamp>
-   first.
-5. Replace the target with the evolve/ folder from the zip.
-6. Do not start, restart or reconfigure Rune.
-7. Report the installed version and tell me to reload: Settings > Extensions > Plugins > Evolve > Reload, then
-   that Evolve 1.0 edits my skills automatically (with Undo) unless I turn automatic review off in Settings > Evolve.
-
-If anything fails, stop and show me the error. Do not delete anything outside the target and the backup folder.
+If anything fails, stop and show me the error.
 ```
 
-El agente necesita PowerShell y acceso a la red; no hacen falta permisos de administrador. No interviene ninguna
-clave. Tus ajustes siguen en el almacén de Rune, y la instalación no cambia tu `AGENTS.md` ni tus skills.
+El agente necesita acceso a la red; no hacen falta permisos de administrador ni claves. Tus skills, el archivo del
+agente y el estado de Evolve están fuera del paquete. La instalación no cambia tu `AGENTS.md` ni tus skills.
 
 ## Actualizar
 
-Rune actualiza la aplicación, no sus plugins. Instala una versión nueva reemplazando la carpeta `evolve` y
-recargando (**Ajustes › Extensiones › Plugins › Evolve › Recargar**). El estado de Evolve se guarda en el almacén de
-plugins de Rune, fuera de la carpeta. Lo que escribió la 0.x (su bloque de `AGENTS.md` y
-las skills `evo-*`) se queda donde está.
+Con `#main`, OpenCode Desktop comprueba si hay actualizaciones al iniciarse y cada 24 horas, las instala y recarga el
+plugin. Sin `#main`, ejecuta `opencode plugin update`.
+
+Las actualizaciones lo conservan todo: tus skills y `<config>/agents/evolve.md` están en `~/.config/opencode`, las
+copias, las copias de seguridad para deshacer y las skills archivadas en `<data>`
+(`%USERPROFILE%\.local\share\opencode\evolve` en Windows,
+`${XDG_DATA_HOME:-$HOME/.local/share}/opencode/evolve` en Linux), y los ajustes y el registro de cambios de Evolve
+en el almacén de plugins de Rune. Todo está fuera de la carpeta del paquete, que cambia en cada actualización. Lo que
+escribió la 0.x (su bloque de `AGENTS.md` y las skills `evo-*`) se queda donde está.
 
 ## Estructura del repositorio
 

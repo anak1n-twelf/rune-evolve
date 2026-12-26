@@ -87,6 +87,30 @@ Evolve does not write memories or `AGENTS.md`: OpenCode's built-in memory alread
 The first time it runs, Evolve writes its agent file and OpenCode picks it up without a restart. If a review ever
 says OpenCode did not accept the "evolve" agent, restart OpenCode once.
 
+## Install and updates
+
+```sh
+opencode plugin add github:anak1n-twelf/rune-evolve#main
+```
+
+Needs OpenCode Rune with plugin contract 1.22 or newer, on Windows or Linux, and an existing OpenCode config folder
+(see Requirements). With `#main`, OpenCode Desktop checks for updates at startup and every 24 hours, installs them
+and reloads the plugin. Without `#main`, run `opencode plugin update`. On first start, confirm Evolve when OpenCode
+Desktop asks for its capabilities.
+
+Remove the package with `opencode plugin remove github:anak1n-twelf/rune-evolve#main`. Your skills stay in the config
+folder. The reviewer agent `<config>/agents/evolve.md` stays there, and the saved copies and undo backups
+(`<data>/runs/`), the archive (`<data>/archive/`), and Evolve's settings and change ledger in Rune's plugin store
+stay too; delete the agent file and `<data>` if you want them gone (see [PRIVACY.md](PRIVACY.md)).
+
+Updates keep all of it: skills and the reviewer agent live under `~/.config/opencode`, and the copies, undo backups,
+archive, settings and ledger live outside the package folder, which changes on every update.
+
+The zip from the latest release is the manual alternative: extract the `evolve` folder into
+`%APPDATA%\rune-opencode\plugins\evolve`, press **Reload** in **Settings › Extensions › Plugins** and accept the
+one-time **Enable plugin** prompt. Remove that copy before installing the package: OpenCode rejects a second plugin
+with the same ID.
+
 ## Requirements
 
 - OpenCode Rune with plugin contract 1.22 or newer, on Windows or Linux.
