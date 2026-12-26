@@ -1,0 +1,26 @@
+{
+  "name": "rune-evolve",
+  "version": "1.1.0",
+  "description": "The agent improves its own skills after real work, with safety checks, diffs and undo.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anak1n-twelf/rune-evolve.git"
+  },
+  "exports": {
+    "./gui-experimental": "./evolve/plugin.toml"
+  },
+  "files": [
+    "evolve/plugin.toml",
+    "evolve/app.js",
+    "evolve/init.js",
+    "evolve/core.js",
+    "evolve/files.js",
+    "evolve/locales/en.json",
+    "evolve/locales/es.json",
+    "evolve/icons/evolve-learned.svg",
+    "evolve/icons/evolve-working.svg",
+    "evolve/LICENSE",
+    "evolve/PRIVACY.md"
+  ]
+}
