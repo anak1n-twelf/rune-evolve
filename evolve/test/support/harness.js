@@ -406,7 +406,7 @@ function load(options = {}) {
 	const sessions = { Get: (id) => (sessionInfo && sessionInfo[id]) || { title: "Fix the build", directory: "D:\\code\\proj", metadata: {} }, Routed: () => ({ id: options.routed || "ses_main" }) };
 
 	// Seed stores before the app half starts (legacy state, or the new stores directly).
-	if (options.initialState) values.state = core.saveState(options.initialState);
+	if (options.initialState) values.state = JSON.stringify(options.initialState);
 	if (options.record !== undefined) values.record = typeof options.record === "string" ? options.record : core.saveRecord(options.record);
 	if (options.activity !== undefined) values.activity = typeof options.activity === "string" ? options.activity : core.saveActivity(options.activity, clock);
 	if (options.pending !== undefined) values.pending = options.pending;
@@ -423,7 +423,6 @@ function load(options = {}) {
 
 	const windows = [];
 	function addWindow() {
-		const windowErrors = [];
 		const toasts = [];
 		const handlers = {};
 		const commands = {};
@@ -442,11 +441,6 @@ function load(options = {}) {
 			Theme: { Changed: themeSignal }, Models: modelsService, Layout: layout, Process: {}, App: { Platform: "windows" },
 			Contracts: { Provide: provide, Use: live },
 		};
-		const capturedNodes = [];
-		const nodesProxy = new Proxy({}, { get: (_, name) => {
-			if (typeof name === "symbol") return undefined;
-			return (...args) => ({ name, args });
-		} });
 		// UI calls happen inside the VM; wrap ui so nodes are plain objects created here.
 		const ui = new Proxy({}, { get: (_, name) => {
 			if (typeof name === "symbol") return undefined;

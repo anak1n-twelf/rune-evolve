@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.1 - 2026-12-28
+
+### Fixed
+
+- A skill description with a backslash is listed correctly on macOS and Linux.
+
+### Changed
+
+- The panel reads the activity record once per change instead of on every redraw.
+
 ## 1.1.0 — 2026-12-22
 
 Reliability, safety and speed update. The panel, prompts and settings look and work as before, and existing state moves over on its own.

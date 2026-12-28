@@ -70,6 +70,23 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (held.version !== version) held = { version, value: core.joinState(recordValue.Get(), "") };
 		return held.value;
 	}
+	// The activity half parsed once per store version, and both halves joined once per pair of versions:
+	// the panel reads them on every rebuild (a minute tick, a turn end) and parsing 600 KB each time is wasted.
+	let heldActivity = { version: undefined, value: undefined };
+	function activity() {
+		const version = activityValue.Version();
+		if (heldActivity.version !== version) heldActivity = { version, value: core.joinState("", activityValue.Get()) };
+		return heldActivity.value;
+	}
+	let heldJoined = { record: undefined, activity: undefined, value: undefined };
+	function joined() {
+		const recordVersion = recordValue.Version();
+		const activityVersion = activityValue.Version();
+		if (heldJoined.record !== recordVersion || heldJoined.activity !== activityVersion) {
+			heldJoined = { record: recordVersion, activity: activityVersion, value: core.joinState(recordValue.Get(), activityValue.Get()) };
+		}
+		return heldJoined.value;
+	}
 
 	const settings = () => core.prefs(prefsValue.Get());
 	function setPref(key, value) {
@@ -466,14 +483,14 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (!p.auto) return t("panel.autoOff");
 		if (!sessionId) return t("panel.noSession");
 		if (p.threshold === 0) return t("panel.autoOnEvidence");
-		const entry = core.joinState("", activityValue.Get()).sessions[sessionId];
+		const entry = activity().sessions[sessionId];
 		return t("panel.autoOn", { count: isTable(entry) ? entry.tools : 0, threshold: p.threshold });
 	}
 
 	// One quiet line at the bottom: how big the library is, when it was last tidied, what nobody uses, and Curate.
 	function libraryRow(library, active) {
 		const p = settings();
-		const state = core.joinState(recordValue.Get(), activityValue.Get());
+		const state = joined();
 		const rows = Array.isArray(library.rows) ? library.rows : [];
 		const known = library.status === "ready" || rows.length > 0;
 		const stale = known ? core.staleness(state, p, rows, Date.now()).stale : [];

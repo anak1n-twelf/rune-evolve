@@ -171,3 +171,40 @@ test("inventory lists skills with their description; archive and unarchive move 
 	assert.deepEqual(await files.archive(proc, "../x", 1234567890), ["invalid name", undefined]);
 	assert.equal(await files.unarchive(proc, "../x-123456789"), "invalid archive");
 });
+
+test("inventory reads backslashes and quotes in a description through the sh script", async (t) => {
+	const sh = windows
+		? [path.join(process.env.ProgramFiles || "C:\\Program Files", "Git", "usr", "bin", "sh.exe"), path.join(process.env.ProgramFiles || "C:\\Program Files", "Git", "bin", "sh.exe")].find((p) => fs.existsSync(p))
+		: "sh";
+	if (!sh) return t.skip("sh is not available");
+	const name = "quoted";
+	const dir = path.join(skills, name);
+	fs.mkdirSync(dir, { recursive: true });
+	const description = 'Use C:\\work\\new "quoted" and\t tabs';
+	fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: " + name + "\ndescription: " + description + "\n---\n");
+	let shProc = proc;
+	if (windows) {
+		const homePosix = home.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_, drive) => "/" + drive.toLowerCase());
+		const bin = path.dirname(sh).replace(/\\/g, "/");
+		const shEnv = { HOME: homePosix, XDG_CONFIG_HOME: "", XDG_DATA_HOME: "", PATH: bin + ":" + bin.replace(/\/usr\/bin$/, "/bin") + ":" + process.env.PATH };
+		const scriptFile = path.join(home, "sh-script.sh");
+		shProc = {
+			RunAsync: async (spec) => {
+				// Windows mangles quotes and backslashes in an argv script; a script file runs the same text byte for byte.
+				fs.writeFileSync(scriptFile, spec.args[1], "utf8");
+				const r = cp.spawnSync(sh, [scriptFile.replace(/\\/g, "/")], { input: spec.stdin, env: { ...process.env, ...shEnv, ...spec.env }, encoding: "utf8" });
+				return { ok: r.status === 0, stdout: r.stdout, stderr: r.stderr };
+			},
+		};
+	}
+	files.setPlatform("linux");
+	try {
+		const [err, rows] = await files.inventory(shProc);
+		assert.equal(err, undefined);
+		const row = rows.find((r) => r.name === name);
+		assert.equal(row.description, 'Use C:\\work\\new "quoted" and tabs');
+	} finally {
+		files.setPlatform(windows ? "windows" : "linux");
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});

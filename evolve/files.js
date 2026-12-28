@@ -151,7 +151,7 @@ const SH = {
 		+ "tab=$(printf '\\t'); base64 -d | while IFS=\"$tab\" read -r op REL; do one; done",
 	inventory: SH_BASE + "printf '['; first=1; for dir in \"$s\"/*/; do [ -f \"$dir/SKILL.md\" ] || continue; name=$(basename \"$dir\"); "
 		+ "printf '%s' \"$name\" | grep -Eqx '[a-z0-9][a-z0-9._-]{0,63}' || continue; "
-		+ "desc=$(head -n 60 \"$dir/SKILL.md\" | sed -n 's/^description:[[:space:]]*//p' | head -n 1 | sed 's/^[\\\"'\\'']//; s/[\\\"'\\'']$//' | tr -d '\\000-\\037' | sed 's/\"/\\\\\"/g'); "
+		+ "desc=$(head -n 60 \"$dir/SKILL.md\" | sed -n 's/^description:[[:space:]]*//p' | head -n 1 | sed 's/^[\\\"'\\'']//; s/[\\\"'\\'']$//' | tr -d '\\000-\\037' | sed 's/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g'); "
 		+ "files=$(find \"$dir\" -type f | wc -l | tr -d ' '); bytes=$(find \"$dir\" -type f -exec cat {} + | wc -c | tr -d ' '); "
 		+ "[ $first -eq 1 ] || printf ','; first=0; printf '{\"name\":\"%s\",\"description\":\"%s\",\"files\":%s,\"bytes\":%s}' \"$name\" \"$desc\" \"$files\" \"$bytes\"; done; printf ']'",
 	archive: SH_BASE + "printf '%s' \"$NAME\" | grep -Eqx '[a-z0-9][a-z0-9._-]{0,63}' || { echo 'invalid name' >&2; exit 1; }; printf '%s' \"$STAMP\" | grep -Eqx '[0-9]{8,16}' || { echo 'invalid name' >&2; exit 1; }; "

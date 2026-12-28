@@ -115,10 +115,6 @@ C.loadState = function loadState(raw) {
 	};
 };
 
-C.saveState = function saveState(state) {
-	return JSON.stringify(state);
-};
-
 // --- Saved state ---------------------------------------------------------------------------------------------------
 //
 // In memory the state is one value; it is saved as two, because they change at different rates. The record (ledger,
@@ -1010,15 +1006,6 @@ C.changeStats = function changeStats(before, after) {
 	return { added: C.addedLines(before, after).length, removed: C.addedLines(after, before).length };
 };
 
-C.diffStats = function diffStats(lines) {
-	let added = 0;
-	let removed = 0;
-	for (const line of lines) {
-		if (line.op === "+") added++;
-		else if (line.op === "-") removed++;
-	}
-	return { added, removed };
-};
 
 // --- The curator ---------------------------------------------------------------------------------------------------
 //

@@ -158,7 +158,7 @@ test("changes that may stay pass, the rest are named", () => {
 test("line diffs keep context and count lines", () => {
 	const lines = core.lineDiff("a\nb\nc\nd\ne\nf\ng", "a\nb\nc\nX\ne\nf\ng", 1);
 	assert.deepEqual(lines, [{ op: "…", text: "" }, { op: " ", text: "c" }, { op: "-", text: "d" }, { op: "+", text: "X" }, { op: " ", text: "e" }, { op: "…", text: "" }]);
-	assert.deepEqual(core.diffStats(core.lineDiff("", "a\nb", 0)), { added: 2, removed: 1 });
+	const only = core.lineDiff("", "a\nb", 0); assert.deepEqual({ added: only.filter((l) => l.op === "+").length, removed: only.filter((l) => l.op === "-").length }, { added: 2, removed: 1 });
 	assert.deepEqual(core.diffSnapshots({ "a/SKILL.md": "1", "b/SKILL.md": "2" }, { "a/SKILL.md": "1", "b/SKILL.md": "3", "c/SKILL.md": "4" }), [
 		{ rel: "b/SKILL.md", kind: "changed" },
 		{ rel: "c/SKILL.md", kind: "added" },
@@ -189,7 +189,7 @@ test("undo goes newest first per file and the ledger is capped", () => {
 	assert.equal(core.canUndo(s, "r1", "a/SKILL.md"), true);
 	let dropped = [];
 	for (let i = 0; i < core.LEDGER_LIMIT; i++) dropped = dropped.concat(core.addRun(s = core.addRun(s, run("x" + i, "b/SKILL.md")).state, run("y" + i, "c/SKILL.md")).dropped);
-	assert.equal(core.loadState(core.saveState(s)).ledger.length <= core.LEDGER_LIMIT, true);
+	assert.equal(core.loadState(JSON.stringify(s)).ledger.length <= core.LEDGER_LIMIT, true);
 	assert.equal(s.stats.changed >= 2, true);
 });
 
@@ -478,7 +478,7 @@ test("E11: record and activity are saved apart; quiet sessions drop call ids and
 	assert.equal(merged.sessions.s1.at, 200);
 	assert.equal(merged.sessions.s1.tools, 1);
 	assert.deepEqual(merged.ledger.map((r) => r.id).sort(), ["new", "old"]);
-	assert.equal(core.isOldState(core.saveState(a)), true);
+	assert.equal(core.isOldState(JSON.stringify(a)), true);
 	assert.equal(core.isOldState(""), false);
 });
 
