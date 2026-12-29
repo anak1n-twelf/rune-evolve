@@ -142,6 +142,7 @@ function load(options = {}) {
 		platform: async () => "windows",
 		paths: async () => { fileCalls.paths++; if (files.pathsError) return [files.pathsError, undefined]; return [undefined, { skills: SKILLS, agents: AGENTS, data: DATA }]; },
 		writeAgent: async (_, b64) => { fileCalls.writeAgent++; const text = core.fromBase64(b64); const same = files.agentText === text; files.agentText = text; return [undefined, same ? "same" : "written"]; },
+		linked: async () => [undefined, options.linked || []],
 		snapshot: async (_, runId) => {
 			fileCalls.snapshot++;
 			const before = { ...skills };

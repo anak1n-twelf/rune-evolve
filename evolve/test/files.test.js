@@ -208,3 +208,28 @@ test("inventory reads backslashes and quotes in a description through the sh scr
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("linked skills are left out of the copy, the inventory and what the reviewer may edit", async () => {
+	const outside = path.join(home, "elsewhere", "linked");
+	fs.mkdirSync(outside, { recursive: true });
+	fs.writeFileSync(path.join(outside, "SKILL.md"), skill);
+	fs.mkdirSync(path.join(skills, "own"), { recursive: true });
+	fs.writeFileSync(path.join(skills, "own", "SKILL.md"), skill);
+	const link = path.join(skills, "linked");
+	fs.symlinkSync(outside, link, windows ? "junction" : "dir");
+	try {
+		assert.deepEqual(await files.linked(proc), [undefined, ["linked"]]);
+		const [err, before] = await files.snapshot(proc, "r-link");
+		assert.equal(err, undefined, "a link does not stop the review");
+		assert.equal("own/SKILL.md" in before, true);
+		assert.equal(Object.keys(before).some((rel) => rel.startsWith("linked/")), false);
+		const [, rows] = await files.inventory(proc);
+		assert.equal(rows.some((row) => row.name === "linked"), false);
+		await files.drop(proc, ["r-link"]);
+		assert.equal(fs.existsSync(path.join(outside, "SKILL.md")), true, "dropping the copy leaves the linked folder alone");
+	} finally {
+		fs.unlinkSync(link);
+	}
+	assert.deepEqual(await files.linked(proc), [undefined, []]);
+	fs.rmSync(path.join(skills, "own"), { recursive: true });
+});

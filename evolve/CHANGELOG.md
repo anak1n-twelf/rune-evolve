@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2 - 2026-12-29
+
+### Fixed
+
+- Reviews run again on Windows when a skill is a link (junction) to another folder: the copy never matched, so every review stopped before it began. Linked skills are now left out of the copy and the library, and the reviewer cannot edit them.
+
 ## 1.1.1 - 2026-12-28
 
 ### Fixed

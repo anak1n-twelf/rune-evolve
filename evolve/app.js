@@ -145,6 +145,11 @@ module.exports = plugin.defineApp((ctx) => {
 		return err;
 	}
 
+	// Linked skills belong to another folder (a plugin's repo, another tool): the reviewer may not edit them, like the
+	// locked ones. Read again before each review.
+	let linked = [];
+	const fenced = () => [...new Set([...settings().locked, ...linked])];
+
 	let agentText;
 	// Writes <config>/agents/evolve.md for the current locked list. Returns undefined or a reason. `again` compares the
 	// file itself even when this process already wrote that text: before a review it must be what fences the reviewer.
@@ -152,7 +157,10 @@ module.exports = plugin.defineApp((ctx) => {
 		const pathsErr = await ensurePaths();
 		if (pathsErr) return pathsErr;
 		const windows = (await files.platform(processService)) === "windows";
-		const text = core.agentFile(paths.skills, settings().locked, windows);
+		const [linkErr, names] = await files.linked(processService);
+		if (linkErr) return linkErr;
+		linked = names;
+		const text = core.agentFile(paths.skills, fenced(), windows);
 		if (text === agentText && !again) return undefined;
 		const [err] = await files.writeAgent(processService, core.base64(text));
 		if (err) return err;
@@ -406,7 +414,7 @@ module.exports = plugin.defineApp((ctx) => {
 			log("read: " + readErr);
 			return undefined;
 		}
-		const locked = settings().locked;
+		const locked = fenced();
 		let out = changes.map((change) => {
 			const pair = texts[change.rel];
 			const oldText = core.fromBase64(pair.before ?? "");
@@ -568,7 +576,7 @@ module.exports = plugin.defineApp((ctx) => {
 					reason,
 					loaded: Array.isArray(entry.skills) ? entry.skills : [],
 					skillsDir: paths.skills,
-					locked: settings().locked,
+					locked: fenced(),
 					project: typeof turn.directory === "string" ? turn.directory.split(/[\\/]/).filter(Boolean).pop() : "",
 					failures: core.failureLines(entry),
 					undone: core.undoneLines(state),

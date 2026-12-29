@@ -1,6 +1,6 @@
 {
   "name": "rune-evolve",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "The agent improves its own skills after real work, with safety checks, diffs and undo.",
   "license": "MIT",
   "repository": {

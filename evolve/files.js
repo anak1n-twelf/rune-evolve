@@ -70,10 +70,14 @@ const WIN = {
 	agent: WIN_BASE + "$b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); $p = Join-Path $g 'evolve.md'; "
 		+ "if ((Test-Path -LiteralPath $p) -and ([Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) -ceq [Convert]::ToBase64String($b))) { [Console]::Out.Write('same'); exit 0 }; "
 		+ "Swap $p $b; [Console]::Out.Write('written')",
-	// The copy is compared with the folder: a review never starts on a copy that could not put a file back.
+	// Skills that are links to a folder elsewhere: their files are not the library's, so they are neither copied nor edited.
+	linked: WIN_BASE + "$n = @(Get-ChildItem -LiteralPath $s -Directory -Force | Where-Object { $_.LinkType } | ForEach-Object { $_.Name }); "
+		+ "if ($n.Count -eq 0) { [Console]::Out.Write('[]') } else { [Console]::Out.Write((ConvertTo-Json -InputObject $n -Compress)) }",
+	// The files Hashes lists are the ones copied (it does not go into links). The copy is compared with the folder: a review never starts on a copy that could not put a file back.
 	snapshot: WIN_BASE + "$r = Run; $b = Join-Path $r 'before'; if (Test-Path -LiteralPath $r) { Remove-Item -Recurse -Force -LiteralPath $r }; "
 		+ "[void](New-Item -ItemType Directory -Force -Path $b); "
-		+ "Get-ChildItem -LiteralPath $s -Force | Where-Object { $_.Name -notlike '*.evolve-tmp' } | ForEach-Object { Copy-Item -Recurse -Force -LiteralPath $_.FullName -Destination $b }; "
+		+ "$rp = [IO.Path]::GetFullPath($s).TrimEnd('\\') + '\\'; Get-ChildItem -LiteralPath $s -Recurse -File -Force | Where-Object { $_.Name -notlike '*.evolve-tmp' } | ForEach-Object { "
+		+ "$t = Join-Path $b $_.FullName.Substring($rp.Length); [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($t)); [IO.File]::Copy($_.FullName, $t, $true) }; "
 		+ "$h = Hashes $s; if ($h -cne (Hashes $b)) { throw 'copy incomplete' }; [Console]::Out.Write($h)",
 	hashes: WIN_BASE + "[Console]::Out.Write((Hashes $s))",
 	baseline: WIN_BASE + "$b = Join-Path (Run) 'before'; if (-not (Test-Path -LiteralPath $b -PathType Container)) { throw 'copy missing' }; [Console]::Out.Write((Hashes $b))",
@@ -98,7 +102,7 @@ const WIN = {
 		+ "while ($dir -and $dir.TrimEnd('\\') -ne $root -and (Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -Force -LiteralPath $dir; $dir = Split-Path -Parent $dir } } } } "
 		+ "catch { $res = $_.Exception.Message -replace '[\r\n]+', ' ' }; [Console]::Out.Write($res + [char]10) }",
 	// One JSON row per skill folder that has a SKILL.md: name, description (from the frontmatter), files, bytes.
-	inventory: WIN_BASE + "$rows = @(); Get-ChildItem -LiteralPath $s -Directory -Force | Where-Object { $_.Name -notlike '.*' } | Sort-Object Name | ForEach-Object { "
+	inventory: WIN_BASE + "$rows = @(); Get-ChildItem -LiteralPath $s -Directory -Force | Where-Object { $_.Name -notlike '.*' -and -not $_.LinkType } | Sort-Object Name | ForEach-Object { "
 		+ "$f = Join-Path $_.FullName 'SKILL.md'; if (Test-Path -LiteralPath $f -PathType Leaf) { $desc = ''; "
 		+ "foreach ($line in (Get-Content -LiteralPath $f -TotalCount 60 -Encoding UTF8)) { if ($line -match '^description:\\s*(.*)$') { $desc = $Matches[1].Trim().Trim('\"').Trim(\"'\"); break } }; "
 		+ "$all = @(Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force); $bytes = 0; foreach ($x in $all) { $bytes += $x.Length }; "
@@ -134,6 +138,8 @@ const SH_BASE = "set -e; c=\"${XDG_CONFIG_HOME:-$HOME/.config}/opencode\"; [ -d 
 const SH = {
 	paths: SH_BASE + "printf '{\"skills\":\"%s\",\"agents\":\"%s\",\"data\":\"%s\"}' \"$s\" \"$g\" \"$d\"",
 	agent: SH_BASE + "t=\"$g/evolve.md.evolve-tmp\"; base64 -d > \"$t\"; if [ -f \"$g/evolve.md\" ] && cmp -s \"$t\" \"$g/evolve.md\"; then rm -f \"$t\"; printf same; else mv -f \"$t\" \"$g/evolve.md\"; printf written; fi",
+	linked: SH_BASE + "printf '['; first=1; for p in \"$s\"/*; do [ -L \"$p\" ] && [ -d \"$p\" ] || continue; name=$(basename \"$p\"); "
+		+ "printf '%s' \"$name\" | grep -Eqx '[a-z0-9][a-z0-9._-]{0,63}' || continue; [ $first -eq 1 ] || printf ','; first=0; printf '\"%s\"' \"$name\"; done; printf ']'",
 	snapshot: SH_BASE + "run; rm -rf \"$r\"; mkdir -p \"$r/before\"; cp -R \"$s/.\" \"$r/before/\"; h=$(hashes \"$s\"); [ \"$h\" = \"$(hashes \"$r/before\")\" ] || { echo 'copy incomplete' >&2; exit 1; }; printf '%s' \"$h\"",
 	hashes: SH_BASE + "hashes \"$s\"",
 	baseline: SH_BASE + "run; [ -d \"$r/before\" ] || { echo 'copy missing' >&2; exit 1; }; hashes \"$r/before\"",
@@ -149,7 +155,7 @@ const SH = {
 		+ "if ! rm -f \"$ap\"; then echo 'remove failed'; return; fi; "
 		+ "dir=$(dirname \"$ap\"); while [ \"$dir\" != \"$s\" ] && rmdir \"$dir\" 2>/dev/null; do dir=$(dirname \"$dir\"); done; echo ok; }; "
 		+ "tab=$(printf '\\t'); base64 -d | while IFS=\"$tab\" read -r op REL; do one; done",
-	inventory: SH_BASE + "printf '['; first=1; for dir in \"$s\"/*/; do [ -f \"$dir/SKILL.md\" ] || continue; name=$(basename \"$dir\"); "
+	inventory: SH_BASE + "printf '['; first=1; for dir in \"$s\"/*/; do [ -f \"$dir/SKILL.md\" ] || continue; [ ! -L \"${dir%/}\" ] || continue; name=$(basename \"$dir\"); "
 		+ "printf '%s' \"$name\" | grep -Eqx '[a-z0-9][a-z0-9._-]{0,63}' || continue; "
 		+ "desc=$(head -n 60 \"$dir/SKILL.md\" | sed -n 's/^description:[[:space:]]*//p' | head -n 1 | sed 's/^[\\\"'\\'']//; s/[\\\"'\\'']$//' | tr -d '\\000-\\037' | sed 's/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g'); "
 		+ "files=$(find \"$dir\" -type f | wc -l | tr -d ' '); bytes=$(find \"$dir\" -type f -exec cat {} + | wc -c | tr -d ' '); "
@@ -201,6 +207,14 @@ F.paths = async function paths(process) {
 F.writeAgent = async function writeAgent(process, base64Content) {
 	const [err, out] = await run(process, "agent", {}, base64Content);
 	return [err, String(out).trim()];
+};
+
+// [reason, names]: the skills that are links to a folder elsewhere.
+F.linked = async function linked(process) {
+	const [err, out] = await run(process, "linked");
+	if (err) return [err, undefined];
+	const value = json(out);
+	return Array.isArray(value) ? [undefined, value.filter((n) => typeof n === "string")] : ["unreadable links", undefined];
 };
 
 // Copies the skills folder for run `runId` and returns [reason, { rel: hash }].
