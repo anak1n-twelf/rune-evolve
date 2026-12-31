@@ -152,7 +152,7 @@ test("E5: one app half owns reviews: two windows cannot start the same paid revi
 	assert.ok(h.windows[1].toasts.some((t) => /toast.busy/.test(t.title)));
 	assert.equal(h.state().ledger.length, 1);
 	const nodes = h.windows[1].renderPanel({ sessionId: "ses_main" });
-	assert.ok(nodes.some((n) => n.name === "text" && n.args[0] === "panel.learned"), "the other window draws the same ledger");
+	assert.ok(nodes.some((n) => n.name === "metric" && n.args[0].key === "n" && n.args[0].value === 1), "the other window draws the same ledger");
 	assert.ok(nodes.some((n) => n.name === "text" && /Updated rune-ui/.test(n.args[0])));
 });
 test("E6: one event subscription per needed event type, never a wildcard session.", () => {

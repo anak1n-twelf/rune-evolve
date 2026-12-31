@@ -49,6 +49,7 @@ const required = [
 	"evolve/plugin.toml",
 	"evolve/app.js",
 	"evolve/init.js",
+	"evolve/panel.js",
 	"evolve/core.js",
 	"evolve/files.js",
 	"evolve/locales/en.json",

@@ -7,7 +7,7 @@ const es = require("../locales/es.json");
 
 test("English and Spanish have the same keys and every key init.js names exists", () => {
 	assert.deepEqual(Object.keys(es).sort(), Object.keys(en).sort());
-	const sources = ["init.js", "app.js"].map((name) => fs.readFileSync(require.resolve("../" + name.replace(/\.js$/, "")), "utf8"));
+	const sources = ["init.js", "panel.js", "app.js"].map((name) => fs.readFileSync(require.resolve("../" + name.replace(/\.js$/, "")), "utf8"));
 	const has = (k) => k in en || k + ".one" in en;
 	for (const src of sources) {
 		for (const m of src.matchAll(/\bt\("([a-zA-Z.]+)"/g)) {

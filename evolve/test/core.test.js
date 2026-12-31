@@ -451,7 +451,7 @@ test("E11: record and activity are saved apart; quiet sessions drop call ids and
 	s = core.track(s, "session.prompted", { sessionID: "s2", messageID: "m1", text: "no, always use pnpm" }, 2000);
 	const record = JSON.parse(core.saveRecord(s));
 	const activity = JSON.parse(core.saveActivity(s, 5000));
-	assert.deepEqual(Object.keys(record).sort(), ["created", "curator", "ledger", "reviewers", "stats", "version"]);
+	assert.deepEqual(Object.keys(record).sort(), ["created", "curator", "ledger", "reviewers", "stats", "trouble", "version"]);
 	assert.ok(!("sessions" in record) && !("usage" in record));
 	assert.ok(!("ledger" in activity) && !("created" in activity));
 	assert.equal(activity.sessions.s1.tools, 1);

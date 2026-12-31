@@ -34,7 +34,7 @@ C.MAX_ADDED_LINES = 40;
 C.MAX_NEW_SKILLS = 1;
 // How long a reviewer may work before it is interrupted (it reads and edits files, so minutes, not seconds).
 C.REVIEW_TIMEOUT = 600;
-C.LEDGER_LIMIT = 30;
+C.LEDGER_LIMIT = 60;
 C.SESSION_LIMIT = 200;
 C.MAX_FILE_CHARS = 40000;
 // No file within MAX_FILE_CHARS is larger (UTF-8 takes at most 4 bytes for a character): a bigger one is not read.
@@ -81,12 +81,20 @@ C.emptyState = function emptyState() {
 		usage: {},
 		// Skill name -> when Evolve first saw it in the folder: the clock for a skill never seen in use.
 		firstSeen: {},
+		// Skill file -> [[chat, when]], newest last: which chats opened it. This is how a lesson proves it was of use.
+		uses: {},
+		// Since when `uses` also hears reference files; older lessons in them say nothing rather than "never opened".
+		usesSince: 0,
+		// Sessions counted by seedUses whose chat is still to be asked for.
+		unsettled: [],
 		// Skills Evolve's reviews created: the ones the curator may archive with the default scope.
 		created: [],
 		curator: { last: 0, dirty: false },
 		ledger: [],
 		reviewers: [],
-		stats: { reviews: 0, changed: 0, reverted: 0, curations: 0, archived: 0 },
+		stats: { reviews: 0, changed: 0, reverted: 0, curations: 0, archived: 0, older: 0 },
+		// The last automatic review that could not run, until one does: { at, outcome, text, times }.
+		trouble: null,
 	};
 };
 
@@ -107,6 +115,10 @@ C.loadState = function loadState(raw) {
 		sessions: isTable(value.sessions) ? value.sessions : base.sessions,
 		usage: isTable(value.usage) ? value.usage : base.usage,
 		firstSeen: isTable(value.firstSeen) ? value.firstSeen : base.firstSeen,
+		uses: isTable(value.uses) ? value.uses : base.uses,
+		usesSince: typeof value.usesSince === "number" ? value.usesSince : 0,
+		unsettled: Array.isArray(value.unsettled) ? value.unsettled.filter((id) => typeof id === "string") : [],
+		trouble: isTable(value.trouble) ? value.trouble : null,
 		created: Array.isArray(value.created) ? value.created.filter((n) => typeof n === "string" && SKILL_NAME.test(n)).slice(-200) : base.created,
 		curator: isTable(value.curator) ? { ...base.curator, ...value.curator } : base.curator,
 		ledger: Array.isArray(value.ledger) ? value.ledger.filter(isTable).slice(0, C.LEDGER_LIMIT) : base.ledger,
@@ -121,8 +133,8 @@ C.loadState = function loadState(raw) {
 // reviewers, curator, totals) changes with a review. The activity (per-session counters, skill use) changes with
 // every turn, and must stay small.
 
-const RECORD_KEYS = ["created", "curator", "ledger", "reviewers", "stats"];
-const ACTIVITY_KEYS = ["sessions", "usage", "firstSeen"];
+const RECORD_KEYS = ["created", "curator", "ledger", "reviewers", "stats", "trouble"];
+const ACTIVITY_KEYS = ["sessions", "usage", "firstSeen", "uses", "usesSince", "unsettled"];
 // The call ids a session already counted matter only while its events can still be replayed.
 C.ACTIVE_MS = 60 * 60 * 1000;
 
@@ -206,6 +218,10 @@ C.mergeStates = function mergeStates(a, b) {
 		sessions: newest(a.sessions, b.sessions, "at"),
 		usage: newest(a.usage, b.usage, "last"),
 		firstSeen,
+		uses: { ...a.uses, ...b.uses },
+		usesSince: b.usesSince || a.usesSince || 0,
+		unsettled: [...new Set([...(a.unsettled ?? []), ...(b.unsettled ?? [])])],
+		trouble: b.trouble ?? a.trouble ?? null,
 		created: [...new Set(a.created.concat(b.created))].slice(-200),
 		curator: { ...((b.curator.last ?? 0) >= (a.curator.last ?? 0) ? b.curator : a.curator), dirty: a.curator.dirty === true || b.curator.dirty === true },
 		ledger: b.ledger.concat(a.ledger.filter((run) => !known.includes(run.id))).sort((x, y) => (y.at ?? 0) - (x.at ?? 0)).slice(0, C.LEDGER_LIMIT),
@@ -233,8 +249,32 @@ const CORRECTION = new RegExp(
 	].join("|"),
 	"i",
 );
-C.isCorrection = function isCorrection(text) {
-	return typeof text === "string" && CORRECTION.test(text.slice(0, 2000));
+// Complaints that say the last result was wrong, without a rule in them.
+const COMPLAINT = new RegExp(
+	[
+		"\\bno (?:me |nos )?(?:gusta|gust[oó]|sirve|sirvi[oó]|funciona|funcion[oó]|convence)(?![a-záéíóúñ])",
+		"\\b(?:se rompi[oó]|volvi[oó] a fallar|sigue (?:igual|fallando|mal|sin|roto))(?![a-záéíóúñ])",
+		"\\b(?:ya )?te (?:lo )?(?:dije|hab[ií]a dicho)(?![a-záéíóúñ])",
+		"\\b(?:es[aeo]|as[ií]) no (?:es|era)\\b",
+		"\\bno (?:me )?delegu?es\\b",
+		"\\bno se (?:ha |han )?(?:abre|abri[oó]|ve|ven|vio|oye|escucha|mueve|movi[oó]|actualiz|guard|carg|muestra|dibuja)",
+		"\\b(?:still (?:broken|failing|wrong|not)|doesn't work|does not work|that's not|not what i|i (?:said|told you))\\b",
+	].join("|"),
+	"i",
+);
+// Prompts written by a program or handed to a worker: rules in them are instructions, not the user correcting the agent.
+const BRIEF = /^\s*(?:<[a-z][\w-]*>|#{1,3} |you are\b|eres\b|act[uú]a como\b|reglas\b|rules\b|daily maintenance\b|\[routine)/i;
+// A question, or "no" that opens a doubt ("no sé…", "no pude…"), corrects nothing.
+// "no se" without its accent is a doubt before "si", "qué", "cómo"…; before a verb ("no se abrió") it is a complaint.
+const DOUBT = /^\s*no (?:sé|lo s[eé]|se (?:si|yo|qu[eé]|c[oó]mo|cu[aá]l|cu[aá]ndo|d[oó]nde|por|de)|entiendo|entend[ií]|pude|puedo|tengo|hay)(?![a-záéíóúñ])/i;
+C.CORRECTION_MAX = 1200;
+C.isCorrection = function isCorrection(raw) {
+	if (typeof raw !== "string") return false;
+	const text = raw.replace(/@\S+|https?:\/\/\S+/g, " ").trim();
+	if (text === "" || text.length > C.CORRECTION_MAX || BRIEF.test(text)) return false;
+	if (COMPLAINT.test(text)) return true;
+	if (DOUBT.test(text) || (/^\s*no\b/i.test(text) && /\?\s*$/.test(text))) return false;
+	return CORRECTION.test(text);
 };
 
 // A tool result that is a failure although the call itself "succeeded": a shell that exited non-zero.
@@ -260,7 +300,7 @@ function exitFailure(data) {
 // calls: the last tool calls' { id, name, input } (from tool.input.started / tool.called), to name what failed.
 // failed: up to 6 { tool, input, error, fix } for the reviewer: structured failure evidence mattered most in SWO
 // (Tsai et al., "Structured Workflow Optimization for Self-Improving AI Agents", arXiv 2612.06334).
-const EMPTY_ENTRY = { tools: 0, failures: 0, open: 0, recovered: 0, corrections: 0, skills: [], seen: [], calls: [], failed: [], lastReviewAt: 0, reviews: 0 };
+const EMPTY_ENTRY = { tools: 0, failures: 0, open: 0, recovered: 0, quick: 0, corrections: 0, skills: [], seen: [], calls: [], failed: [], lastReviewAt: 0, reviews: 0 };
 const FAILED_LIMIT = 6;
 const REPEAT_MS = 2000;
 const EDIT_TOOLS = ["write", "edit", "patch", "apply_patch", "multiedit"];
@@ -302,16 +342,80 @@ function errorSummary(data) {
 	if (err !== "") {
 		return shortText(lines[0] ?? "", 160);
 	}
-	const line = lines.find((l) => /fail|error|fatal|denied|not found|cannot|can't|invalid|missing|refused|no such/i.test(l)) ?? lines[lines.length - 1] ?? "";
+	const line = lines.find((l) => !/\b0 (?:failed|failures|errors)\b/i.test(l) && /fail|error|fatal|denied|not found|cannot|can't|invalid|missing|refused|no such/i.test(l)) ?? lines[lines.length - 1] ?? "";
 	return shortText(line, 160);
 }
+
+// Code mode: OpenCode runs most calls inside one `execute` call, which "succeeds" whatever happens in it. Its metadata
+// lists the calls the script made. Returns them as { tool, ok, input, files }, or undefined for any other call.
+const NESTED_LIMIT = 40;
+C.nestedCalls = function nestedCalls(data) {
+	if (Array.isArray(data.nested)) return data.nested;
+	const list = isTable(data.metadata) ? data.metadata.toolCalls : undefined;
+	if (!Array.isArray(list)) return undefined;
+	return list.filter((c) => isTable(c) && typeof c.tool === "string").slice(-NESTED_LIMIT).map((c) => ({
+		tool: c.tool,
+		ok: c.status !== "error" && c.status !== "failed",
+		input: inputSummary(c.tool, c.input),
+		files: EDIT_TOOLS.includes(c.tool) ? [] : C.skillFiles(c.input),
+	}));
+};
+
+// The skill files a call names, relative to the skills folder ("rune-ui/SKILL.md"): how a chat opens a reference.
+C.skillFiles = function skillFiles(input) {
+	if (!isTable(input)) return [];
+	let text = "";
+	try {
+		text = JSON.stringify(input).slice(0, 60000).replace(/[\\/]+/g, "/");
+	} catch (e) {
+		return [];
+	}
+	const out = [];
+	for (const m of text.matchAll(/opencode\/skills?\/([a-z0-9][a-z0-9._-]{0,63})\/((?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.md)\b/g)) {
+		const rel = m[1] + "/" + m[2];
+		if (!out.includes(rel)) out.push(rel);
+	}
+	return out.slice(0, 12);
+};
 
 // The part of a tracked event the tracker reads, for the trip from a window to the app half: a call that worked can
 // carry a whole file or page as its output, which nobody reads.
 C.compact = function compact(type, data) {
-	if (type !== "session.tool.success" || exitFailure(data)) return data;
-	return { sessionID: data.sessionID, id: data.id };
+	if (type !== "session.tool.success") return data;
+	const nested = C.nestedCalls(data);
+	if (nested !== undefined) {
+		const bad = data.metadata.error === true || nested.some((c) => !c.ok);
+		return { sessionID: data.sessionID, id: data.id, nested, ...(bad ? { scriptError: errorSummary(data) } : {}) };
+	}
+	return exitFailure(data) ? data : { sessionID: data.sessionID, id: data.id };
 };
+
+// A call that was cut off (a restart, a lost connection, a cancel) says nothing about how to do the work.
+const CUT_OFF = /interrupted|aborted|server restart|connection lost|cancell?ed/i;
+// A call written wrong (an edit whose text was not there, bad arguments): the agent corrects it at once by itself.
+const SLIP = /could not find oldstring|must match exactly|invalid (?:browser tool )?arguments|invalid program/i;
+// Looking around: a file that is not there or a search that is down is no failure worth a lesson.
+const LOOKING = /(^|\.)(read|glob|grep|list|search|websearch|webfetch|fetch|snapshot|screenshot|wait|wait_for)$/;
+
+// Whether a call that worked is the same work as the one that failed: they share the words that matter (a program, a
+// file, a flag). Without an input to compare, the tool's name decides.
+function sameWork(a, b) {
+	const words = (text) => new Set(String(text ?? "").toLowerCase().match(/[a-z0-9_.-]{4,}/g) ?? []);
+	const x = words(a);
+	const y = words(b);
+	if (x.size === 0 || y.size === 0) return true;
+	let both = 0;
+	for (const w of x) if (y.has(w)) both++;
+	return both >= 2 || both / Math.min(x.size, y.size) >= 0.4;
+}
+
+// One use of a skill file by a chat. A chat counts once per file, at its latest time.
+C.USES_LIMIT = 80;
+function noteUse(state, rel, chat, now) {
+	const list = (Array.isArray(state.uses[rel]) ? state.uses[rel] : []).filter((u) => Array.isArray(u) && u[0] !== chat);
+	return { ...state, uses: { ...state.uses, [rel]: list.concat([[chat, now]]).slice(-C.USES_LIMIT) } };
+}
+const noteFiles = (state, rels, chat, now) => rels.reduce((s, rel) => noteUse(s, rel, chat, now), state);
 
 function callOf(e, id) {
 	return e.calls.find((c) => c.id === id) ?? { id, name: "", input: "" };
@@ -323,12 +427,12 @@ function withCall(e, id, patch) {
 	return { ...e, calls };
 }
 
-function useSkill(state, sessionId, e, name, now) {
+function useSkill(state, sessionId, e, name, now, chat) {
 	const usage = { ...state.usage };
 	const u = isTable(usage[name]) ? usage[name] : { uses: 0, last: 0 };
 	usage[name] = { uses: (u.uses ?? 0) + 1, last: now };
 	const skills = e.skills.includes(name) ? e.skills : e.skills.concat(name).slice(-20);
-	return { ...withEntry(state, sessionId, { ...e, skills }, now), usage };
+	return noteUse({ ...withEntry(state, sessionId, { ...e, skills }, now), usage }, name + "/SKILL.md", chat, now);
 }
 
 function entryOf(state, sessionId) {
@@ -364,11 +468,33 @@ C.TRACKED = [
 	"session.inbox.enqueued",
 ];
 
+function afterFailure(e, tool, input, error) {
+	return { ...e, failures: e.failures + 1, open: e.open + 1, failed: e.failed.concat({ tool, input, error, fix: "" }).slice(-FAILED_LIMIT) };
+}
+
+function afterSuccess(e, tool, input) {
+	if (!(e.open > 0)) return e;
+	const last = e.failed[e.failed.length - 1];
+	const label = (tool + (input ? " `" + input + "`" : "")).trim();
+	if (!last || !last.tool || (tool === last.tool && sameWork(last.input, input))) {
+		// The failed kind of call works now: the session found a way through, which is what a skill should keep.
+		const failed = last ? e.failed.slice(0, -1).concat({ ...last, fix: (last.steps ?? []).concat(label).join(", ") }) : e.failed;
+		// Put right at the second try and with no edit: usually a typo. It takes a few of those to be worth a review.
+		const quick = last && last.tool && e.open < 2 && !(last.steps ?? []).length;
+		return { ...e, recovered: e.recovered + 1, quick: e.quick + (quick ? 1 : 0), open: 0, failed };
+	}
+	// A change made on the way to the fix (a read or a search is not).
+	if (EDIT_TOOLS.includes(tool)) return { ...e, failed: e.failed.slice(0, -1).concat({ ...last, steps: (last.steps ?? []).concat(label).slice(-3) }) };
+	return e;
+}
+
 // Folds one v2 event into the state. Returns the same object when nothing changed. Durable events can be replayed
 // after a reconnect, so a tool call is counted once per call id.
-C.track = function track(state, type, data, now) {
+// chat: the conversation a subagent works for, when the session is one: its uses count for that chat.
+C.track = function track(state, type, data, now, parent) {
 	if (!isTable(data) || typeof data.sessionID !== "string") return state;
 	const sessionId = data.sessionID;
+	const chat = parent ?? sessionId;
 	const e = entryOf(state, sessionId);
 	const id = typeof data.id === "string" ? data.id : "";
 	if (type === "session.tool.input.started") {
@@ -376,7 +502,7 @@ C.track = function track(state, type, data, now) {
 		const call = callOf(e, id);
 		const next = withCall(e, id, { name: data.name });
 		// The input may have come first; a skill call is counted once, when both are known.
-		if (data.name === "skill" && call.skill && !call.counted) return useSkill(state, sessionId, withCall(next, id, { counted: true }), call.skill, now);
+		if (data.name === "skill" && call.skill && !call.counted) return useSkill(state, sessionId, withCall(next, id, { counted: true }), call.skill, now, chat);
 		return withEntry(state, sessionId, next, now);
 	}
 	if (type === "session.tool.called") {
@@ -384,30 +510,31 @@ C.track = function track(state, type, data, now) {
 		const call = callOf(e, id);
 		const skill = isTable(data.input) && typeof (data.input.id ?? data.input.name) === "string" ? String(data.input.id ?? data.input.name) : "";
 		const next = withCall(e, id, { input: inputSummary(call.name, data.input), skill: SKILL_NAME.test(skill) ? skill : undefined });
-		if (call.name === "skill" && SKILL_NAME.test(skill) && !call.counted) return useSkill(state, sessionId, withCall(next, id, { counted: true }), skill, now);
-		return withEntry(state, sessionId, next, now);
+		if (call.name === "skill" && SKILL_NAME.test(skill) && !call.counted) return useSkill(state, sessionId, withCall(next, id, { counted: true }), skill, now, chat);
+		const files = EDIT_TOOLS.includes(call.name) ? [] : C.skillFiles(data.input);
+		return noteFiles(withEntry(state, sessionId, next, now), files, chat, now);
 	}
 	if (type === "session.tool.success" || type === "session.tool.failed") {
 		if (id !== "" && e.seen.includes(id)) return state;
-		const failed = type === "session.tool.failed" || exitFailure(data);
 		const call = callOf(e, id);
-		const next = { ...e, tools: e.tools + 1, seen: id === "" ? e.seen : e.seen.concat(id).slice(-64) };
-		if (failed) {
-			next.failures = e.failures + 1;
-			next.open = 1;
-			next.failed = e.failed.concat({ tool: call.name, input: call.input, error: errorSummary(data), fix: "" }).slice(-FAILED_LIMIT);
-		} else if (e.open > 0) {
-			const last = next.failed[next.failed.length - 1];
-			const label = (call.name + (call.input ? " `" + call.input + "`" : "")).trim();
-			if (!last || !last.tool || call.name === last.tool) {
-				// The failed kind of call works now: the session found a way through, which is what a skill should keep.
-				next.recovered = e.recovered + 1;
-				next.open = 0;
-				if (last) next.failed = next.failed.slice(0, -1).concat({ ...last, fix: (last.steps ?? []).concat(label).join(", ") });
-			} else if (EDIT_TOOLS.includes(call.name)) {
-				// A change made on the way to the fix (a read or a search is not).
-				next.failed = next.failed.slice(0, -1).concat({ ...last, steps: (last.steps ?? []).concat(label).slice(-3) });
+		const nested = type === "session.tool.success" ? C.nestedCalls(data) : undefined;
+		if (nested !== undefined) {
+			let next = { ...e, tools: e.tools + 1, seen: id === "" ? e.seen : e.seen.concat(id).slice(-64) };
+			const error = data.scriptError ?? errorSummary(data);
+			const files = [];
+			for (const c of nested) {
+				files.push(...(Array.isArray(c.files) ? c.files : []));
+				if (c.ok) next = afterSuccess(next, c.tool, c.input);
+				else if (!LOOKING.test(c.tool) && !CUT_OFF.test(error) && !SLIP.test(error)) next = afterFailure(next, c.tool, c.input, error);
 			}
+			return noteFiles(withEntry(state, sessionId, next, now), files, chat, now);
+		}
+		const failed = type === "session.tool.failed" || exitFailure(data);
+		let next = { ...e, tools: e.tools + 1, seen: id === "" ? e.seen : e.seen.concat(id).slice(-64) };
+		if (!failed) next = afterSuccess(next, call.name, call.input);
+		else {
+			const error = errorSummary(data);
+			if (!CUT_OFF.test(error) && !SLIP.test(error)) next = afterFailure(next, call.name, call.input, error);
 		}
 		return withEntry(state, sessionId, next, now);
 	}
@@ -416,7 +543,7 @@ C.track = function track(state, type, data, now) {
 		if (name === "") return state;
 		// Two windows on one server pass on the same event, and this one carries no id of its own to tell them apart.
 		if (e.skills.includes(name) && isTable(state.usage[name]) && now - (state.usage[name].last ?? 0) < REPEAT_MS) return state;
-		return useSkill(state, sessionId, e, name, now);
+		return useSkill(state, sessionId, e, name, now, chat);
 	}
 	if (type === "session.prompted" || type === "session.user.message" || type === "session.inbox.enqueued") {
 		let text = data.text;
@@ -435,13 +562,15 @@ C.track = function track(state, type, data, now) {
 };
 
 // Why this session should be reviewed now, or null. Called when one of its turns ends.
+C.QUICK_FIXES = 4;
 C.due = function due(state, sessionId, prefs, now) {
 	const e = state.sessions[sessionId];
 	if (!isTable(e) || !prefs.auto) return null;
 	if ((e.lastReviewAt ?? 0) > 0 && now - e.lastReviewAt < C.MIN_GAP_MS) return null;
 	const tools = e.tools ?? 0;
 	if ((e.corrections ?? 0) > 0 && tools >= C.CORRECTION_MIN_TOOLS) return "correction";
-	if ((e.recovered ?? 0) > 0 && tools >= C.RECOVERED_MIN_TOOLS) return "recovered";
+	const quick = e.quick ?? 0;
+	if (((e.recovered ?? 0) > quick || quick >= C.QUICK_FIXES) && tools >= C.RECOVERED_MIN_TOOLS) return "recovered";
 	if (prefs.threshold > 0 && tools >= prefs.threshold) return "tools";
 	return null;
 };
@@ -459,6 +588,7 @@ C.markReviewed = function markReviewed(state, sessionId, now, used) {
 		tools: left("tools"),
 		failures: left("failures"),
 		recovered: left("recovered"),
+		quick: left("quick"),
 		corrections: left("corrections"),
 		open: failed.length > 0 ? e.open : 0,
 		failed,
@@ -648,7 +778,9 @@ C.reviewPrompt = function reviewPrompt(opts) {
 		"Order of preference, take the first that fits:",
 		"  1. UPDATE A SKILL THAT WAS LOADED in this session" + (loaded.length > 0 ? " (loaded: " + loaded.join(", ") + ")" : "") + ", whoever wrote it.",
 		"  2. UPDATE AN EXISTING SKILL that covers this class of task (list the folder and read candidates first).",
-		"  3. ADD a references/<topic>.md under an existing skill, with a pointer line in its SKILL.md.",
+		"  3. ADD a references/<topic>.md under an existing skill, with a pointer line in its SKILL.md that says WHEN to",
+		"     open it (\"Before writing a view, read references/memo.md\"). References are rarely opened: a rule the agent",
+		"     needs every time goes in SKILL.md itself.",
 		"  4. CREATE a new class-level skill, only if no skill covers this class of work AND the session shows it",
 		"     recurs (the user does it regularly, or a skill would have saved real time). At most one, under 30 lines.",
 		"     Its name fits the class of work (\"rune-plugin-release\"), never today's task (\"fix-login-bug\").",
@@ -671,7 +803,8 @@ C.reviewPrompt = function reviewPrompt(opts) {
 		"  - One-off tasks that are not a recurring class of work.",
 		"",
 		"When you are done, reply with ONE short paragraph in " + language + ", no headings. Its first sentence, under 20",
-		"words, says what the agent will do differently from now on; then what you changed and why (skill names).",
+		"words, is the lesson as an instruction that starts with its verb (\"Wake the TV before taking a screenshot.\"), not",
+		"\"The agent will...\"; then what you changed and why (skill names).",
 		"Mention only edits whose tool call succeeded: if an edit was refused or failed, say it was NOT made.",
 		"Or reply exactly \"Nothing to save.\" (in English) if nothing warranted a change.",
 	].join("\n");
@@ -911,7 +1044,10 @@ C.checkChange = function checkChange(change, before, after) {
 	if (/(^|[\\/])SKILL\.md$/i.test(rel)) {
 		const fm = C.frontmatter(after);
 		const folder = C.skillOf(rel);
-		if (!fm || fm.name !== folder || fm.description === "" || fm.description.length > C.MAX_DESCRIPTION || fm.body.trim() === "") {
+		// A name that did not match the folder before the review is the user's: it blocked every lesson for that skill.
+		const old = before === "" ? undefined : C.frontmatter(before);
+		const named = fm && (fm.name === folder || (old !== undefined && old.name === fm.name));
+		if (!fm || !named || fm.description === "" || fm.description.length > C.MAX_DESCRIPTION || fm.body.trim() === "") {
 			reasons.push("frontmatter");
 		}
 	}
@@ -1196,8 +1332,10 @@ C.addRun = function addRun(state, run) {
 	const kept = run.changes.filter((c) => c.status === "kept").length;
 	const reverted = run.changes.filter((c) => c.status === "reverted").length;
 	const archived = run.changes.filter((c) => c.kind === "archived" && c.status === "kept").length;
+	// Lessons whose card fell off the list still count in the total.
+	const older = (state.stats.older ?? 0) + ledger.slice(C.LEDGER_LIMIT).filter(C.isLesson).length;
 	const reviews = (state.stats.reviews ?? 0) + (run.reason === "curator" ? 0 : 1);
-	const stats = { ...state.stats, reviews, changed: (state.stats.changed ?? 0) + kept - archived, reverted: (state.stats.reverted ?? 0) + reverted, archived: (state.stats.archived ?? 0) + archived };
+	const stats = { ...state.stats, reviews, older, changed: (state.stats.changed ?? 0) + kept - archived, reverted: (state.stats.reverted ?? 0) + reverted, archived: (state.stats.archived ?? 0) + archived };
 	return { state: { ...state, ledger: ledger.slice(0, C.LEDGER_LIMIT), stats }, dropped };
 };
 
@@ -1206,6 +1344,105 @@ C.countReviewed = function countReviewed(state, changes) {
 	if (changes.length > 0) return state;
 	return { ...state, stats: { ...state.stats, reviews: (state.stats.reviews ?? 0) + 1 } };
 };
+
+// --- Was it worth it? ------------------------------------------------------------------------------------------------
+
+// A review that taught something still in the library.
+C.isLesson = (run) => run.reason !== "curator" && Array.isArray(run.changes) && run.changes.some((c) => c.status === "kept");
+C.lessonCount = (state) => (state.stats.older ?? 0) + state.ledger.filter(C.isLesson).length;
+
+// Skill -> its lessons, newest first.
+C.lessonsBySkill = function lessonsBySkill(state) {
+	const out = {};
+	for (const run of state.ledger) {
+		if (!C.isLesson(run)) continue;
+		for (const name of new Set(run.changes.filter((c) => c.status === "kept" && c.kind !== "archived").map((c) => C.skillOf(c.rel)))) {
+			if (name !== "") (out[name] = out[name] ?? []).push(run);
+		}
+	}
+	return out;
+};
+
+// The chats that opened a file of this run after it was written, or undefined when nobody was counting yet (a
+// reference changed before Evolve heard reference files).
+C.reuse = function reuse(state, run) {
+	const chats = new Set();
+	let known = false;
+	for (const c of run.changes) {
+		if (c.status !== "kept" || c.kind === "archived") continue;
+		if (/^[^/]+\/SKILL\.md$/.test(c.rel) || run.at >= state.usesSince) known = true;
+		for (const [chat, at] of Array.isArray(state.uses[c.rel]) ? state.uses[c.rel] : []) if (at > run.at) chats.add(chat);
+	}
+	return known || chats.size > 0 ? [...chats] : undefined;
+};
+
+// Points for the level: 10 a lesson, 5 for each chat that opened one later. Level n starts at 25·n·(n-1).
+C.progress = function progress(state) {
+	const lessons = C.lessonCount(state);
+	const reused = new Set();
+	let uses = 0;
+	for (const run of state.ledger) {
+		if (!C.isLesson(run)) continue;
+		for (const chat of C.reuse(state, run) ?? []) reused.add(chat);
+	}
+	uses = reused.size;
+	const points = lessons * 10 + uses * 5;
+	const level = Math.max(1, Math.floor((1 + Math.sqrt(1 + (4 * points) / 25)) / 2));
+	const from = 25 * level * (level - 1);
+	const to = 25 * (level + 1) * level;
+	return { lessons, chats: uses, points, level, next: to - points, share: (points - from) / (to - from), stage: level >= 12 ? 5 : level >= 8 ? 4 : level >= 5 ? 3 : level >= 3 ? 2 : 1 };
+};
+
+// When a session began, from its id: OpenCode counts ids down from the clock (48 bits, 12 of them a counter).
+// Undefined when it does not read as a time before `now`.
+C.sessionStart = function sessionStart(id, now) {
+	const m = /^ses_([0-9a-f]{12})/.exec(String(id));
+	if (!m) return undefined;
+	const span = 2 ** 36;
+	const low = Math.floor((2 ** 48 - 1 - parseInt(m[1], 16)) / 4096);
+	const at = Math.floor(now / span) * span + low;
+	const value = at > now ? at - span : at;
+	return now - value < 400 * DAY ? value : undefined;
+};
+
+// The first run of a version that counts uses: what older chats loaded is known, not when. A chat counts from when it
+// began, so only chats opened after a lesson say it was used.
+C.seedUses = function seedUses(state, now) {
+	if (state.usesSince > 0) return state;
+	let next = { ...state, usesSince: now };
+	const unsettled = [];
+	for (const id of Object.keys(state.sessions)) {
+		const e = state.sessions[id];
+		const at = C.sessionStart(id, now);
+		if (at === undefined || !Array.isArray(e.skills)) continue;
+		for (const name of e.skills) if (C.validSkillName(name)) next = noteUse(next, name + "/SKILL.md", id, at);
+		if (e.skills.length > 0) unsettled.push(id);
+	}
+	return { ...next, unsettled };
+};
+
+// What the server said of the seeded sessions: a subagent's uses become its chat's. parents: session -> its parent.
+C.settleUses = function settleUses(state, parents) {
+	const chatOf = (id) => {
+		let chat = id;
+		for (let i = 0; i < 5 && typeof parents[chat] === "string"; i++) chat = parents[chat];
+		return chat;
+	};
+	const uses = {};
+	for (const rel of Object.keys(state.uses)) {
+		const last = {};
+		for (const [chat, at] of state.uses[rel]) last[chatOf(chat)] = Math.max(at, last[chatOf(chat)] ?? 0);
+		uses[rel] = Object.keys(last).map((chat) => [chat, last[chat]]).sort((a, b) => a[1] - b[1]);
+	}
+	return { ...state, uses, unsettled: [] };
+};
+
+// An automatic review that failed is not a toast, but the panel must not look healthy meanwhile.
+C.noteTrouble = function noteTrouble(state, outcome, text, now) {
+	const times = isTable(state.trouble) ? (state.trouble.times ?? 1) + 1 : 1;
+	return { ...state, trouble: { at: now, outcome, text: shortText(String(text ?? "").replace(/\s+/g, " ").trim(), 160), times } };
+};
+C.clearTrouble = (state) => (state.trouble ? { ...state, trouble: null } : state);
 
 C.setChangeStatus = function setChangeStatus(state, runId, rel, status) {
 	return {
@@ -1355,6 +1592,9 @@ C.headline = function headline(run) {
 	const sentences = text.split(/(?<=[.!?])\s+/);
 	const generic = (x) => !x.includes("`") && x.split(" ").length <= 12 && /^(I|He|Se)\b|^(Actualic|Fusion|Añad|Cambi)/i.test(x.trim());
 	let pick = sentences.map((x) => x.trim()).find((x) => x !== "" && !generic(x)) ?? (sentences[0] ?? "").trim();
+	// Older summaries open with "The agent will now…" in every card: the lesson is what follows.
+	const lesson = pick.replace(/^(?:the agent (?:will now|will|now has|now)|from now on,? (?:i(?:'|’)ll|i will|the agent will)|next time,? (?:i(?:'|’)ll|i will|the agent will)|a partir de ahora,? (?:el agente )?|el agente (?:ahora )?)\s*/i, "");
+	if (lesson !== pick && lesson.length > 12) pick = lesson[0].toUpperCase() + lesson.slice(1);
 	if (pick.length > 160) pick = pick.slice(0, 157).replace(/\s+\S*$/, "") + "…";
 	return pick;
 };

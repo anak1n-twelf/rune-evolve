@@ -81,7 +81,7 @@ module.exports = plugin.defineApp((ctx) => {
 	}
 	moveOldState();
 	// The curator's weekly clock starts the first time this version runs.
-	setState(core.seedCurator(state, Date.now()));
+	setState(core.seedUses(core.seedCurator(state, Date.now()), Date.now()));
 
 	const settings = () => core.prefs(prefsValue.Get());
 
@@ -552,6 +552,7 @@ module.exports = plugin.defineApp((ctx) => {
 	// reason: "manual" or a core.due reason.
 	function startReview(window, turn, reason) {
 		const title = typeof turn.title === "string" && turn.title !== "" ? turn.title : t("session.untitled");
+		let why = "";
 		const job = { id: core.newId("r"), kind: "review", server: turn.server, sessionId: turn.sessionId, title: title.slice(0, 80), reason, directory: turn.directory, at: Date.now() };
 		const entry = state.sessions[turn.sessionId] ?? {};
 		job.used = entry;
@@ -564,11 +565,13 @@ module.exports = plugin.defineApp((ctx) => {
 				const agentErr = await ensureAgent(true);
 				if (agentErr) {
 					if (files.classify(agentErr) === "noConfig") outcome = "noConfig";
+					why = agentErr;
 					log("agent file: " + agentErr);
 					return;
 				}
 				const [snapErr, before] = await files.snapshot(processService, job.id);
 				if (snapErr) {
+					why = snapErr;
 					log("snapshot: " + snapErr);
 					return;
 				}
@@ -596,10 +599,13 @@ module.exports = plugin.defineApp((ctx) => {
 				run = await record(job, changes, summaryOf(summary));
 				if (outcome === "done") outcome = run ? "changed" : "nothing";
 			} catch (e) {
-				log("review: " + String(e));
+				why = String(e);
+				log("review: " + why);
 				outcome = "failed";
 			} finally {
 				const reviewed = run !== undefined || outcome === "nothing" || outcome === "timeout";
+				if (outcome === "changed" || outcome === "nothing") setState(core.clearTrouble(state));
+				else if (outcome !== "cancelled") setState(core.noteTrouble(state, outcome === "running" ? "timeout" : outcome, why, Date.now()));
 				setState(reviewed ? core.markReviewed(state, turn.sessionId, Date.now(), entry) : core.markAttempted(state, turn.sessionId, Date.now()));
 				await finish(job, run);
 				notify(window, { type: "review", outcome: outcome === "running" ? "timeout" : outcome, runId: run ? run.id : undefined, manual: reason === "manual", text: summary });
@@ -771,10 +777,11 @@ module.exports = plugin.defineApp((ctx) => {
 	// --- What the windows report -----------------------------------------------------------------------------------
 
 	// A tracked session event (core.TRACKED). Two windows on one server both report it: core.track counts it once.
-	function event(type, data) {
+	// parent: the chat a subagent works for.
+	function event(type, data, parent) {
 		if (disposed || !isTable(data) || typeof data.sessionID !== "string") return;
 		if (current !== undefined && current.forkId === data.sessionID) refusals = core.trackReviewer(refusals, type, data);
-		else if (!state.reviewers.includes(data.sessionID)) state = core.track(state, type, data, Date.now());
+		else if (!state.reviewers.includes(data.sessionID)) state = core.track(state, type, data, Date.now(), typeof parent === "string" ? parent : undefined);
 	}
 
 	// The end of a turn. type: the session.execution.* event; turn: see review.
@@ -797,7 +804,31 @@ module.exports = plugin.defineApp((ctx) => {
 
 	// A window opened, or moved to server `key`.
 	function hello(window, key) {
-		if (!disposed) recover(window, key);
+		if (disposed) return;
+		recover(window, key);
+		settle(key);
+	}
+
+	// Once, after the first start that counts uses: which of the older sessions were subagents, and of which chat.
+	let settling = false;
+	function settle(key) {
+		if (settling || state.unsettled.length === 0) return;
+		settling = true;
+		task.spawn(async () => {
+			const parents = {};
+			const queue = state.unsettled.slice();
+			let answered = false;
+			for (let i = 0; i < queue.length && i < 1000; i++) {
+				if (disposed) return;
+				const [info] = await request(key, "GET", sessionPath(queue[i]));
+				if (isTable(info)) answered = true;
+				if (!isTable(info) || typeof info.parentID !== "string" || info.parentID === "") continue;
+				parents[queue[i]] = info.parentID;
+				if (!queue.includes(info.parentID)) queue.push(info.parentID);
+			}
+			// A server that knows none of them is not theirs, or is down: another start asks again.
+			if (!disposed && answered) setState(core.settleUses(state, parents));
+		});
 	}
 
 	ctx.Disposing.Connect(() => {

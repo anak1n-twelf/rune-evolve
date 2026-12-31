@@ -43,14 +43,14 @@ skill paraguas y archiva las que nadie usa.
 5. **Evolve comprueba cada archivo cambiado** contra una copia de la carpeta tomada antes de la revisión, y devuelve
    cualquier cambio que rompa una regla: borrar un archivo, escribir algo que no sea Markdown dentro de la carpeta
    de una skill, un archivo de más de 40 000 caracteres, una línea nueva que parece una clave o un token, una línea
-   nueva que intenta anular instrucciones, o un `SKILL.md` cuyo `name` no coincide con su carpeta o sin
+   nueva que intenta anular instrucciones, o un `SKILL.md` cuyo `name` deja de coincidir con su carpeta o sin
    descripción. Las skills bloqueadas nunca se quedan cambiadas.
 6. **Recibes un aviso** ("Evolve mejoró 1 skill: …") y el panel lo muestra en **Lo que ha aprendido tu agente**: las
    skills, una línea con lo que el agente hará distinto a partir de ahora (el revisor la escribe en tu idioma) y
-   cuándo. **Detalles** abre el resumen completo, cada archivo con sus diferencias y **Deshacer** (deja el archivo
+   cuándo. Púlsala para ver el resumen completo, cada archivo con sus diferencias y **Deshacer** (deja el archivo
    como estaba antes de esa revisión; pregunta antes si el archivo cambió después), y cualquier edición que el
    revisor intentó y le fue rechazada, marcada **Sin aplicar**, para que un resumen nunca dé por hecha una edición
-   rechazada. Las skills se bloquean desde su tarjeta en **Detalles**, en el panel; las bloqueadas aparecen en
+   rechazada. Las skills se bloquean desde su tarjeta o en la pestaña **Skills**; las bloqueadas aparecen en
    Ajustes › Evolve.
 
 ## El curador
@@ -85,7 +85,10 @@ automáticamente. Evolve no escribe memorias ni `AGENTS.md`: la memoria integrad
 - **Píldora del composer:** "Evolucionando…" encima del composer mientras Evolve trabaja en esta sesión y
   "Evolucionó +N" unos segundos después; púlsala para abrir el panel.
 - **Panel lateral:** el elemento Evolve del menú + del panel lateral, o `Ctrl+Alt+E` / **Evolve: abrir panel**.
-- **Revisar ahora:** el botón de refrescar del panel, o **Evolve: revisar esta sesión** en la paleta de comandos.
+  Arriba está el nivel: 10 puntos por cada lección guardada y 5 por cada chat posterior que abrió alguna. Alrededor,
+  las skills que Evolve ha enseñado; pulsa una para ver solo sus lecciones. Cada lección dice cuántos chats la usaron.
+- **Si una revisión falla**, el panel dice por qué y ofrece reintentar.
+- **Revisar ahora:** **Aprender ahora** en el panel, o **Evolve: revisar esta sesión** en la paleta de comandos.
 - **Curar ahora:** el botón de la línea inferior del panel, o **Evolve: curar la biblioteca de skills**.
 - **Ajustes › Evolve:** revisión automática, si se revisan también las sesiones largas, modelo de revisión, curador semanal, qué
   skills puede archivar, skills bloqueadas.
@@ -148,4 +151,5 @@ sobre una carpeta de usuario temporal.
 - `files.js`: los scripts de PowerShell / `sh` para la copia previa, las huellas de archivos, leer un cambio,
   deshacer, el inventario de skills, archivar y restaurar, y el archivo del agente. Los scripts resuelven las rutas; los contenidos viajan en base64.
 - `app.js`: la mitad de app: un solo dueño del estado, las revisiones, el curador, deshacer y la revisión pendiente, para todas las ventanas.
-- `init.js`: la mitad de ventana: eventos, el panel lateral, la píldora del composer, los comandos y la página de ajustes.
+- `init.js`: la mitad de ventana: eventos, la píldora del composer, los comandos y la página de ajustes.
+- `panel.js`: lo que dibuja el panel lateral.

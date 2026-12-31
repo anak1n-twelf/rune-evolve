@@ -7,6 +7,7 @@ const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 const core = require("./core");
 const files = require("./files");
+const createPanel = require("./panel");
 
 const PANEL = "evolve";
 const CURATOR = core.CURATOR;
@@ -70,14 +71,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (held.version !== version) held = { version, value: core.joinState(recordValue.Get(), "") };
 		return held.value;
 	}
-	// The activity half parsed once per store version, and both halves joined once per pair of versions:
-	// the panel reads them on every rebuild (a minute tick, a turn end) and parsing 600 KB each time is wasted.
-	let heldActivity = { version: undefined, value: undefined };
-	function activity() {
-		const version = activityValue.Version();
-		if (heldActivity.version !== version) heldActivity = { version, value: core.joinState("", activityValue.Get()) };
-		return heldActivity.value;
-	}
+	// Both halves joined, once per pair of versions: the panel reads them on every rebuild and parsing 600 KB each
+	// time is wasted.
 	let heldJoined = { record: undefined, activity: undefined, value: undefined };
 	function joined() {
 		const recordVersion = recordValue.Version();
@@ -132,7 +127,17 @@ module.exports = plugin.defineWindow((ctx) => {
 			if (isTable(data) && typeof data.sessionID === "string") handle(data);
 		});
 	}
-	for (const type of core.TRACKED) listen(type, (data) => ask("event", type, core.compact(type, data)));
+	// The chat a subagent works for: what it opens counts as that chat's.
+	function chatOf(sessionId) {
+		let id = sessionId;
+		for (let i = 0; i < 5; i++) {
+			const info = sessions.Get(id);
+			if (!isTable(info) || typeof info.parentId !== "string" || info.parentId === "") break;
+			id = info.parentId;
+		}
+		return id === sessionId ? undefined : id;
+	}
+	for (const type of core.TRACKED) listen(type, (data) => ask("event", type, core.compact(type, data), chatOf(data.sessionID)));
 	for (const type of ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]) {
 		listen(type, (data) => ask("ended", me, type, turnOf(data.sessionID)));
 	}
@@ -320,242 +325,39 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	// --- Panel -----------------------------------------------------------------------------------------------------
 
-	function ago(at) {
-		const minutes = Math.max(0, Math.round((Date.now() - at) / 60000));
-		if (minutes < 1) return t("time.now");
-		if (minutes < 60) return t("time.minutes", { count: minutes });
-		const hours = Math.round(minutes / 60);
-		if (hours < 48) return t("time.hours", { count: hours });
-		return t("time.days", { count: Math.round(hours / 24) });
-	}
+	const panel = createPanel({
+		t,
+		state: joined,
+		settings,
+		shared,
+		isOpen: (key) => open[key] === true,
+		diffOf: (key) => diffs[key],
+		revision: (runId) => revisions[runId] ?? 0,
+		redraw: () => changed.Fire(),
+		// What the whole panel reads: the ledger, the counters, the settings, the app half's state, what is open here,
+		// language and theme, and the minute for "5 min ago". A lesson's card reads only the first ones.
+		versions: {
+			all: () => [recordValue.Version(), activityValue.Version(), prefsValue.Version(), live.Generation(), changed.Version(), look.Version(), Math.floor(Date.now() / 60000)].join("|"),
+			card: () => [recordValue.Version(), prefsValue.Version(), look.Version()].join("|"),
+		},
+		act: {
+			review: reviewNow,
+			curate: curateNow,
+			undo: (runId, rel, force) => ask("undo", me, runId, rel, force),
+			loadLibrary: () => ask("loadLibrary"),
+			openSettings: () => layout.OpenSettings("evolve"),
+			toggleRun,
+			toggleDiff,
+			toggleLocked,
+		},
+	});
 
-	function card(key, children, muted) {
-		return ui.col({ key, fill: muted ? "surface-2" : "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 12, gap: 8 }, children);
-	}
-
-	function diffView(key) {
-		const d = diffs[key];
-		if (d === undefined) return ui.text(t("panel.loading"), { key: key + "-loading", size: 12, color: "text-weak" });
-		if (d.error) return ui.text(t("panel.diffUnavailable"), { key: key + "-error", size: 12, color: "text-weak", wrap: true });
-		const rows = d.lines.slice(0, 120).map((line, i) =>
-			ui.text(line.op === "…" ? "⋯" : line.op + " " + line.text, {
-				key: key + "-l" + i,
-				size: 11,
-				mono: true,
-				wrap: true,
-				color: line.op === "+" ? "status-success" : line.op === "-" ? "status-danger" : "text-weak",
-			}),
-		);
-		if (d.lines.length > 120) rows.push(ui.text(t("panel.diffMore", { count: d.lines.length - 120 }), { key: key + "-more", size: 11, color: "text-weak" }));
-		if (d.now) rows.unshift(ui.text(t("panel.diffNow"), { key: key + "-now", size: 11, color: "text-weak", wrap: true }));
-		return ui.col({ key: key + "-diff", gap: 0, fill: "surface-2", radius: 6, pad: 8 }, rows);
-	}
-
-	// The skill a ledger change belongs to: "name/" for an archived skill, else its path's first folder.
-	const skillName = (change) => (change.kind === "archived" ? change.rel.replace(/\/$/, "") : core.skillOf(change.rel));
-
-	function smallButton(key, icon, label, disabled, onPress) {
-		return ui.iconButton({ key, icon, variant: "ghost-muted", size: "small", shrink: false, disabled, label, help: label, onPress });
-	}
-
-	const reasonsOf = (change) => (change.reasons ? ": " + change.reasons.map((r) => t("reason." + r)).join(", ") : "");
-
-	// One file or archived skill of an opened run: what happened, its diff and its undo.
-	function changeRow(state, runId, change, working) {
-		const rel = change.rel;
-		const key = runId + "|" + rel;
-		const kept = change.status === "kept";
-		const unsafe = change.status === "unsafe";
-		const archived = change.kind === "archived";
-		const isOpen = open[key] === true;
-		let what;
-		if (archived) what = !kept ? t("change.restored") : change.into ? t("change.archivedInto", { into: change.into }) : t("change.archivedUnused", { days: core.ARCHIVE_DAYS });
-		else if (kept) what = (change.kind === "added" ? t("change.added") : t("change.changed")) + (typeof change.added === "number" ? " +" + change.added + " −" + change.removed : "");
-		else if (change.status === "undone") what = t("change.undone");
-		else what = t(unsafe ? "change.unsafe" : "change.reverted") + reasonsOf(change);
-		const row = [
-			ui.icon(archived ? "archive" : unsafe ? "warning" : kept ? "check-small" : change.status === "undone" ? "outline-undo" : "shield", {
-				key: key + "-icon",
-				color: unsafe ? "status-danger" : kept && !archived ? "status-success" : "icon-weak",
-				shrink: false,
-			}),
-			ui.col({ key: key + "-text", grow: 1, shrink: true, minW: 0, gap: 2 }, [
-				ui.text(archived ? skillName(change) : rel, { size: 12, mono: true, color: kept || unsafe ? "text-base" : "text-weak", wrap: true }),
-				ui.text(what, { size: 11, color: unsafe ? "status-danger" : "text-weak", wrap: true }),
-			]),
-		];
-		if (kept && !archived) {
-			row.push(smallButton(key + "-diff-btn", isOpen ? "outline-eye-slash" : "outline-eye", t("action.diff"), false, () => toggleDiff(runId, rel)));
-		}
-		if (kept || unsafe) {
-			const can = core.canUndo(state, runId, rel);
-			const label = archived ? t("action.restore") : !can ? t("action.undoLater") : unsafe ? t("action.putBack") : t("action.undo");
-			row.push(smallButton(key + "-undo", "outline-undo", label, working[key] === true || !can, () => ask("undo", me, runId, rel, archived)));
-		}
-		const children = [ui.row({ key: key + "-row", gap: 8, align: "start" }, row)];
-		if (isOpen && kept && !archived) children.push(diffView(key));
-		return ui.col({ key: key + "-change", gap: 6 }, children);
-	}
-
-	// An edit the reviewer tried and was refused: shown so a summary cannot pass it off as done.
-	function refusedRow(run, item, i) {
-		return ui.row({ key: run.id + "-refused-" + i, gap: 8, align: "start" }, [
-			ui.icon("circle-ban-sign", { color: "icon-weak", shrink: false }),
-			ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
-				ui.text(t("change.refused", { target: item.target || item.tool }), { size: 12, mono: true, color: "text-weak", wrap: true }),
-				ui.text(item.error || t("change.refusedBody"), { size: 11, color: "text-weaker", wrap: true }),
-			]),
-		]);
-	}
-
-	// Locks or unlocks one skill of an opened run.
-	function lockRow(run, name) {
-		const locked = settings().locked.includes(name);
-		return ui.row({ key: run.id + "-lock-" + name, gap: 8, align: "center" }, [
-			ui.button({
-				key: run.id + "-lock-" + name + "-button",
-				icon: "lock",
-				text: t(locked ? "action.unlock" : "action.lock", { name }),
-				variant: "ghost-muted",
-				size: "small",
-				shrink: false,
-				onPress: () => toggleLocked(name),
-			}),
-		]);
-	}
-
-	// A run, closed by default: which skills, one line on what the agent learned, and when. Opened: the full summary,
-	// each file with its diff and undo, what the reviewer was not allowed to do, and the locks of its skills.
-	function runCard(state, run, working) {
-		const runId = run.id;
-		const key = "run-" + runId;
-		const isOpen = open[runId] === true;
-		const kept = run.changes.filter((c) => c.status === "kept");
-		const unsafe = run.changes.filter((c) => c.status === "unsafe");
-		const muted = kept.length === 0 && unsafe.length === 0;
-		// A curator pass is named by the skills that received content; what it absorbed shows under Details.
-		const named = kept.filter((c) => c.kind !== "archived");
-		const skills = [...new Set((named.length > 0 ? named : kept.length > 0 ? kept : run.changes).map(skillName).filter(Boolean))];
-		const curator = run.reason === "curator";
-		const merged = kept.filter((c) => c.kind === "archived" && c.into);
-		let line = core.headline(run);
-		if (curator && merged.length > 0 && line === "") line = merged.map((c) => skillName(c) + " → " + c.into).join(", ");
-		if (unsafe.length > 0) line = t("panel.runUnsafe");
-		else if (muted) line = run.changes.every((c) => c.status === "undone") ? t("panel.runUndone") : t("panel.runBlocked");
-		else if (line === "") line = t("panel.runChanged", { count: kept.length });
-		const refused = Array.isArray(run.refused) ? run.refused : [];
-		const meta = t("reasonLabel." + run.reason) + (run.sessionTitle ? " · " + run.sessionTitle : "") + (refused.length > 0 ? " · " + t("panel.notApplied", { count: refused.length }) : "");
-		const children = [
-			ui.row({ key: key + "-head", gap: 8, align: "center" }, [
-				ui.icon(unsafe.length > 0 ? "warning" : curator ? "archive" : muted ? "shield" : "graduation-cap", { color: unsafe.length > 0 ? "status-danger" : muted ? "icon-weak" : "icon-base", shrink: false }),
-				ui.text(skills.join(" · ") || t("reasonLabel." + run.reason), { size: 13, weight: "medium", color: muted ? "text-weak" : "text-strong", grow: 1, shrink: true, minW: 0, wrap: true }),
-				ui.text(ago(run.at), { size: 11, color: "text-weak", shrink: false }),
-			]),
-			ui.text(line, { key: key + "-line", size: 12, color: unsafe.length > 0 ? "status-danger" : muted ? "text-weak" : "text-base", wrap: true }),
-			ui.row({ key: key + "-foot", gap: 8, align: "center" }, [
-				ui.text(meta, { size: 11, color: refused.length > 0 ? "text-base" : "text-weak", grow: 1, shrink: true, minW: 0, wrap: true }),
-				ui.button({
-					key: key + "-toggle",
-					icon: isOpen ? "outline-chevron-down" : "outline-chevron-right",
-					text: isOpen ? t("panel.hide") : t("panel.details"),
-					variant: "ghost-muted",
-					size: "small",
-					shrink: false,
-					onPress: () => toggleRun(runId),
-				}),
-			]),
-		];
-		if (isOpen) {
-			if (run.summary && run.summary.trim() !== line) children.push(ui.text(run.summary, { key: key + "-summary", size: 12, color: "text-weak", wrap: true }));
-			for (const change of run.changes) children.push(changeRow(state, runId, change, working));
-			refused.forEach((item, i) => children.push(refusedRow(run, item, i)));
-			const lockable = [...new Set(run.changes.filter((c) => c.kind !== "archived").map(skillName).filter(core.validSkillName))];
-			for (const name of lockable) children.push(lockRow(run, name));
-		}
-		return card(key, children, muted);
-	}
-
-	function statusLine(sessionId, active, filesHere) {
-		const p = settings();
-		if (active === CURATOR) return t("panel.curating");
-		if (active) return t(active === sessionId ? "panel.reviewingThis" : "panel.reviewingOther");
-		if (!filesHere) return t("panel.remote");
-		if (!p.auto) return t("panel.autoOff");
-		if (!sessionId) return t("panel.noSession");
-		if (p.threshold === 0) return t("panel.autoOnEvidence");
-		const entry = activity().sessions[sessionId];
-		return t("panel.autoOn", { count: isTable(entry) ? entry.tools : 0, threshold: p.threshold });
-	}
-
-	// One quiet line at the bottom: how big the library is, when it was last tidied, what nobody uses, and Curate.
-	function libraryRow(library, active) {
-		const p = settings();
-		const state = joined();
-		const rows = Array.isArray(library.rows) ? library.rows : [];
-		const known = library.status === "ready" || rows.length > 0;
-		const stale = known ? core.staleness(state, p, rows, Date.now()).stale : [];
-		const last = state.curator.last ?? 0;
-		const parts = [];
-		if (known) parts.push(t("panel.skills", { count: rows.length }));
-		else if (library.status === "loading") parts.push(t("panel.loading"));
-		else if (library.status === "error") parts.push(t("panel.libraryFailed"));
-		parts.push(!p.curator ? t("panel.curatorOff") : last > 0 ? t("panel.curatedAgo", { time: ago(last) }) : t("panel.neverCurated"));
-		if (stale.length > 0) parts.push(t("panel.unused", { count: stale.length, names: stale.slice(0, 3).join(", ") + (stale.length > 3 ? "…" : "") }));
-		const row = [
-			ui.icon("archive", { color: "icon-weak", shrink: false }),
-			ui.text(parts.join(" · "), { size: 11, color: "text-weak", grow: 1, shrink: true, minW: 0, wrap: true }),
-		];
-		if (!known && library.status !== "loading") row.push(smallButton("library-load", "refresh", t("panel.libraryLoad"), false, () => ask("loadLibrary")));
-		row.push(ui.button({
-			key: "curate-now",
-			text: t("panel.curateNow"),
-			variant: "ghost-muted",
-			size: "small",
-			shrink: false,
-			disabled: Boolean(active),
-			onPress: () => curateNow(),
-		}));
-		return ui.row({ key: "library", gap: 8, align: "center" }, row);
-	}
-
-	// The version is everything the build reads: the ledger, the counters, the settings, the app half's state, what is
-	// open here, language and theme, whether the server's files are here, and the minute for "5 min ago". A card's
-	// leaves out what the card does not draw, so a turn that ends or another card that opens rebuilds none of them.
 	function renderPanel(view, props) {
-		const sessionId = (props && props.sessionId) || routedSessionId();
-		const filesHere = core.sharesFiles(servers, serverKey());
-		const minute = Math.floor(Date.now() / 60000);
-		const version = [recordValue.Version(), activityValue.Version(), prefsValue.Version(), live.Generation(), changed.Version(), look.Version(), filesHere, minute].join("|");
-		return view.Memo("panel-" + (sessionId ?? ""), version, () => {
-			const state = record();
-			const { active, library, working } = shared();
-			const children = [
-				ui.row({ key: "header", gap: 8, align: "center" }, [
-					ui.icon(active ? "evolve-working" : "graduation-cap", { color: "icon-weak", shrink: false }),
-					ui.text(t("panel.title"), { size: 15, weight: "semibold", color: "text-strong", grow: 1, shrink: true, minW: 0 }),
-					smallButton("review-now", "refresh", t("panel.review"), Boolean(active) || !sessionId, () => {
-						if (sessionId) reviewNow(sessionId);
-					}),
-					smallButton("open-settings", "settings-gear", t("panel.settings"), false, () => layout.OpenSettings("evolve")),
-				]),
-				ui.text(statusLine(sessionId, active, filesHere), { key: "status", size: 12, color: "text-weak", wrap: true }),
-			];
-			if (state.ledger.length === 0) {
-				children.push(card("empty", [
-					ui.text(t("panel.emptyTitle"), { size: 13, weight: "medium", color: "text-strong", wrap: true }),
-					ui.text(t("panel.emptyBody"), { size: 12, color: "text-weak", wrap: true }),
-				]));
-			} else {
-				children.push(ui.text(t("panel.learned"), { key: "learned", size: 12, weight: "medium", color: "text-strong" }));
-				const common = [recordValue.Version(), prefsValue.Version(), look.Version()].join("|");
-				for (const run of state.ledger) {
-					const undoing = Object.keys(working).filter((key) => key.startsWith(run.id + "|")).join(",");
-					const own = [common, revisions[run.id] ?? 0, undoing, ago(run.at)].join("|");
-					children.push(view.Memo("card-" + run.id, own, () => runCard(state, run, working)));
-				}
-			}
-			children.push(libraryRow(library, active));
-			return ui.col({ key: "evolve-panel", w: "full", gap: 10, pad: 12 }, children);
+		return panel.render(view, {
+			sessionId: (props && props.sessionId) || routedSessionId(),
+			width: (props && props.width) || 440,
+			height: (props && props.height) || 0,
+			filesHere: core.sharesFiles(servers, serverKey()),
 		});
 	}
 

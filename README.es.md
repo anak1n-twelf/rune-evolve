@@ -41,8 +41,10 @@ skills mejoraron.
 
 ### El panel
 
-Se abre con **Ctrl+Alt+E**. **Lo que ha aprendido tu agente** muestra cada revisión con una línea sobre lo que hará distinto.
-**Detalles** enseña el resumen, las diferencias por archivo, **Deshacer** y las ediciones rechazadas, marcadas **Sin aplicar**.
+Se abre con **Ctrl+Alt+E**. Arriba, un nivel que crece con cada lección y con cada chat posterior que la usa, con tus skills
+alrededor. Debajo, cada lección dice lo que el agente hará distinto y cuántos chats la han abierto. Pulsa una para ver el
+resumen, las diferencias por archivo, **Deshacer** y las ediciones rechazadas, marcadas **Sin aplicar**. Si una revisión
+automática falla, el panel dice por qué y ofrece repetirla.
 
 ### El curador
 
@@ -139,9 +141,10 @@ escribió la 0.x (su bloque de `AGENTS.md` y las skills `evo-*`) se queda donde 
 
 | Ruta | Qué es |
 | --- | --- |
-| `evolve/` | El plugin: `plugin.toml`, `app.js`, `init.js`, `core.js`, `files.js`, locales, tests, README (EN/ES), PRIVACY, CHANGELOG |
+| `evolve/` | El plugin: `plugin.toml`, `app.js`, `init.js`, `panel.js`, `core.js`, `files.js`, locales, tests, README (EN/ES), PRIVACY, CHANGELOG |
 | `evolve/app.js` | La mitad de app: un solo dueño del estado, las revisiones, el curador y deshacer para todas las ventanas |
-| `evolve/init.js` | La mitad de ventana: eventos, el panel lateral, la píldora del composer, los comandos y los Ajustes |
+| `evolve/init.js` | La mitad de ventana: eventos, la píldora del composer, los comandos y los Ajustes |
+| `evolve/panel.js` | Lo que dibuja el panel lateral |
 | `evolve/core.js` | Lógica pura: cuándo revisar, prompts, comprobaciones, diferencias y estado |
 | `evolve/files.js` | Los scripts de PowerShell y `sh` para copias, deshacer, archivar y el archivo del agente |
 | `evolve/locales/` | Textos en inglés y español |

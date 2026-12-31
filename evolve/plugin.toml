@@ -1,7 +1,7 @@
 #:schema ../plugin.schema.json
 id = "evolve"
 name = "Evolve"
-version = "1.1.2"
+version = "1.2.1"
 contract = "1.22"
 # The app half: one owner of the state and the reviews for every window.
 app = "app.js"
@@ -16,7 +16,7 @@ capabilities = ["process", "server-write"]
 [[stores]]
 name = "record"
 
-# Per-session counters and skill use, written when a turn ends.
+# Per-session counters, skill use and which chats opened a lesson, written when a turn ends.
 [[stores]]
 name = "activity"
 

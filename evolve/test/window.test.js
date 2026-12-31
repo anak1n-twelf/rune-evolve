@@ -228,7 +228,7 @@ test("an edit the reviewer was refused shows as not applied, even if its summary
 	const run = h.state().ledger[0];
 	assert.deepEqual(run.refused, [{ tool: "edit", target: "computer-use/SKILL.md", error: "Permission denied: edit" }]);
 	const closed = h.renderPanel();
-	assert.ok(closed.some((n) => n.name === "text" && n.args[0] === "The agent now reloads after a build."), "the headline is the first sentence");
+	assert.ok(closed.some((n) => n.name === "text" && n.args[0] === "Reloads after a build."), "the headline is the first sentence");
 	assert.ok(closed.some((n) => n.name === "text" && /panel.notApplied/.test(n.args[0])));
 	assert.ok(!closed.some((n) => n.name === "iconButton" && /-undo$/.test(n.args[0].key)), "details are closed by default");
 	const opened = h.openRun(run.id);
@@ -267,4 +267,14 @@ test("a review that writes a whole page is put back by its budget", async () => 
 	assert.ok(!("rune-ui/references/notes.md" in h.skills()));
 	const run = h.state().ledger[0];
 	assert.deepEqual(run.changes.map((c) => [c.rel, c.status, c.reasons]), [["rune-ui/references/notes.md", "reverted", ["tooBig"]]]);
+});
+
+test("the panel scrolls: the host cuts what does not fit", () => {
+	const h = load({});
+	const nodes = h.renderPanel({ sessionId: "ses_main", width: 440, height: 619 });
+	const scroller = nodes.find((n) => n.name === "col" && n.args[0].scrollY === true);
+	assert.ok(scroller, "nothing in the panel scrolls");
+	// Without the panel's height it grows with its content and never scrolls.
+	assert.equal(scroller.args[0].h, 619);
+	assert.ok(nodes.some((n) => n.args[0] && n.args[0].key === "evolve-panel"));
 });

@@ -28,7 +28,8 @@ The reviewer fork stays in OpenCode's session list as an archived session.
   - `activity`: per-session counters (tool calls, failures, corrections, skills loaded, call ids already counted
     for the last hour), the last tool calls' names with a short summary of their input (a command, a file name;
     anything that looks like a key is replaced by "[redacted]"), up to six failures per session with their error
-    line, cleared at each review, skill use counts and when Evolve first saw each skill.
+    line, cleared at each review, skill use counts, when Evolve first saw each skill, and which chats (their ids) opened
+    which skill file, with the time.
   - `pending`: a review still being checked, so a restart can finish it: its run and fork ids, server, parent
     session id and title, folder, reason, the counters it was given, and the last message id before its prompt.
   - `prefs`: your settings.

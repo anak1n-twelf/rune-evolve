@@ -40,14 +40,14 @@ library a set of class-level skills: it merges overlapping skills into one umbre
 5. **Evolve checks every changed file** against a copy of the folder taken before the review, and puts back any
    change that breaks a rule: deleting a file, writing anything but Markdown inside a skill folder, a file over
    40 000 characters, a new line that looks like a key or token, a new line that tries to override instructions,
-   or a `SKILL.md` whose `name` does not match its folder or that lacks a description. Locked skills are never
+   or a `SKILL.md` whose `name` stops matching its folder or that lacks a description. Locked skills are never
    kept changed.
 6. **You get a toast** ("Evolve improved 1 skill: …") and the panel lists it under **What your agent learned**: the
    skills, one line on what the agent will now do differently (the reviewer writes it in your language), and when.
-   **Details** opens the full summary, each file with its diff and **Undo** (puts the file back as it was before
+   Press it for the full summary, each file with its diff and **Undo** (puts the file back as it was before
    that review; it asks first if the file changed since), and any edit the reviewer tried and was refused, marked
-   **Not applied**, so a summary can never pass a refused edit off as done. Lock a skill from its card under
-   Details in the panel; locked skills are listed in Settings › Evolve.
+   **Not applied**, so a summary can never pass a refused edit off as done. Lock a skill from its card
+   or from the **Skills** tab; locked skills are listed in Settings › Evolve.
 
 ## The curator
 
@@ -79,7 +79,10 @@ Evolve does not write memories or `AGENTS.md`: OpenCode's built-in memory alread
 - **Composer pill:** "Evolving…" above the composer while Evolve works on this session, "Evolved +N" for a few
   seconds after; click it to open the panel.
 - **Side panel:** the Evolve item in the side panel's + menu, or `Ctrl+Alt+E` / **Evolve: open panel**.
-- **Review now:** the refresh button in the panel, or **Evolve: review this session** in the command palette.
+  At the top, the level: 10 points for each lesson kept and 5 for each later chat that opened one. Around it, the
+  skills Evolve has taught; press one to see only its lessons. A lesson says how many chats used it since.
+- **When a review fails** the panel says why and offers to try again.
+- **Review now:** **Learn now** in the panel, or **Evolve: review this session** in the command palette.
 - **Curate now:** the button on the panel's bottom line, or **Evolve: curate the skill library**.
 - **Settings › Evolve:** automatic review on or off, whether long sessions are also reviewed, the review model, the weekly
   curator, which skills it may archive, locked skills.
@@ -138,4 +141,5 @@ and two windows), and the real PowerShell or `sh` file scripts on a temporary ho
 - `files.js`: the PowerShell / `sh` scripts for the copy before a review, file hashes, reading a change, undo, the
   skill inventory, archive and restore, and the agent file. Paths are resolved by the scripts; contents travel as base64.
 - `app.js`: the app half: one owner of the state, the reviews, the curator, undo and the pending review, for every window.
-- `init.js`: the window half: events, the side panel, the composer pill, the commands and the settings page.
+- `init.js`: the window half: events, the composer pill, the commands and the settings page.
+- `panel.js`: what the side panel draws.

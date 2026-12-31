@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.2.1 - 2026-12-30
+
+### Fixed
+
+- The panel scrolls when it does not fit the window. Before, what was below could not be reached.
+
+## 1.2.0 - 2026-12-30
+
+### Added
+
+- A new panel: a level that grows with every lesson and every chat that uses one, a map with your skills around it (press one to see only its lessons), and a Skills tab with how often each was taught and opened.
+- Whether a lesson was ever used: each one says how many later chats opened its file, references included. A subagent counts as its chat.
+- "This chat" shows what Evolve has noticed so far and when it will review it.
+- An automatic review that fails now says so in the panel, with the reason and a button to try again. Before, it failed in silence.
+
+### Fixed
+
+- Failures inside OpenCode's `execute` tool are seen, together with what fixed them. Most work goes through it, and Evolve counted all of it as success.
+- Plain complaints ("no me gusta", "that's not what I asked") count as corrections; long briefs, scheduled prompts and doubts no longer do.
+- A skill whose `name` already differed from its folder can be improved again. Every lesson for it was put back.
+
+### Changed
+
+- One quick second try is no longer a reason for a review; four of them, or a fix that needed an edit or several tries, are.
+- The reviewer writes each lesson as an instruction, and says in `SKILL.md` when to open a reference.
+- The ledger keeps 60 reviews instead of 30.
+
 ## 1.1.2 - 2026-12-29
 
 ### Fixed

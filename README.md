@@ -41,8 +41,10 @@ review). A toast says which skills improved.
 
 ### The panel
 
-**Ctrl+Alt+E** opens it. **What your agent learned** lists each review with one line on what the agent will now do
-differently. **Details** shows the summary, a diff per file, **Undo**, and any edit that was refused, marked **Not applied**.
+**Ctrl+Alt+E** opens it. At the top, a level that grows with every lesson and every later chat that uses one, with your
+skills around it. Below, each lesson says what the agent will now do differently and how many chats have opened it. Press
+one for the summary, a diff per file, **Undo**, and any edit that was refused, marked **Not applied**. If an automatic
+review fails, the panel says why and offers to try again.
 
 ### The curator
 
@@ -75,7 +77,7 @@ opencode plugin add github:anak1n-twelf/rune-evolve#main
 
 With `#main`, OpenCode Desktop checks for updates at startup and every 24 hours, installs them and reloads the plugin.
 On first start, confirm Evolve when OpenCode Desktop asks for its capabilities. Open **Settings › Evolve** to choose the
-review model or turn automatic review off; lock a skill from its card under **Details** in the panel.
+review model or turn automatic review off; lock a skill from its card or from the panel's **Skills** tab.
 
 Remove the package with `opencode plugin remove github:anak1n-twelf/rune-evolve#main`. Your skills stay in their folder.
 The reviewer agent `<config>/agents/evolve.md`, the saved copies and undo backups under `<data>/runs/`, the archived
@@ -93,7 +95,7 @@ are not used until that copy is removed.
    `%APPDATA%\rune-opencode\plugins\evolve`.
 2. In Rune, open **Settings › Extensions › Plugins**, press **Reload** and accept the one-time **Enable plugin**
    prompt.
-3. Open **Settings › Evolve** to choose the review model or turn automatic review off. Lock a skill from its card under **Details** in the panel.
+3. Open **Settings › Evolve** to choose the review model or turn automatic review off. Lock a skill from its card or from the panel's **Skills** tab.
 
 The full guide is in [`evolve/README.md`](evolve/README.md).
 
@@ -138,9 +140,10 @@ block and `evo-*` skills) stays where it is.
 
 | Path | What it is |
 | --- | --- |
-| `evolve/` | The plugin: `plugin.toml`, `app.js`, `init.js`, `core.js`, `files.js`, locales, tests, README (EN/ES), PRIVACY, CHANGELOG |
+| `evolve/` | The plugin: `plugin.toml`, `app.js`, `init.js`, `panel.js`, `core.js`, `files.js`, locales, tests, README (EN/ES), PRIVACY, CHANGELOG |
 | `evolve/app.js` | The app half: one owner of the state, reviews, the curator and undo for every window |
-| `evolve/init.js` | The window half: events, the side panel, the composer pill, the commands and Settings |
+| `evolve/init.js` | The window half: events, the composer pill, the commands and Settings |
+| `evolve/panel.js` | What the side panel draws |
 | `evolve/core.js` | Pure logic: when to review, prompts, change checks, diffs and state |
 | `evolve/files.js` | The PowerShell and `sh` scripts for copies, undo, archive and the agent file |
 | `evolve/locales/` | English and Spanish strings |

@@ -447,7 +447,8 @@ function load(options = {}) {
 			if (typeof name === "symbol") return undefined;
 			return (...args) => ({ name, args });
 		} });
-		const deps = { "@opencode/plugin": { defineWindow: (fn) => fn }, "@opencode/ui": ui, "./core": core, "./files": files };
+		const panel = runModule(path.join(__dirname, "..", "..", "panel.js"), { "@opencode/ui": ui, "./core": core });
+		const deps = { "@opencode/plugin": { defineWindow: (fn) => fn }, "@opencode/ui": ui, "./core": core, "./files": files, "./panel": panel };
 		const winExports = runModule(path.join(__dirname, "..", "..", "init.js"), deps);
 		const winCtx = makeContext("window", services);
 		winCtx.Disposing = winDispose;
@@ -463,7 +464,7 @@ function load(options = {}) {
 		const w = {
 			toasts, handlers, commands, panelSpec: () => panelSpec, settingsSpec: () => settingsSpec, pillSpec: () => pillSpec,
 			renderPanel: (props) => {
-				const win = { props: props || { sessionId: options.routed || "ses_main" } };
+				const win = props || { sessionId: options.routed || "ses_main" };
 				const root = panelSpec.render(panelView.view, win);
 				return flatten(root, []);
 			},
@@ -512,14 +513,14 @@ function load(options = {}) {
 		emit, flush, advance, clock: () => clock,
 		state: () => core.joinState(values.record ?? "", values.activity ?? ""),
 		prefs: () => core.prefs(values.prefs),
-		renderPanel: () => w0.renderPanel({ sessionId: options.routed || "ses_main" }),
+		renderPanel: (props) => w0.renderPanel(props || { sessionId: options.routed || "ses_main" }),
 		renderSettings: () => w0.renderSettings(),
 		focusPanel: async () => { w0.panelSpec().onFocus && w0.panelSpec().onFocus({ sessionId: options.routed || "ses_main" }); await flush(); },
 		openPanel: () => layout.openPanel,
 		pill: (sessionId) => w0.pillSpec().show({ sessionId }),
 		openRun: (runId) => {
 			w0.renderPanel({ sessionId: options.routed || "ses_main" });
-			const toggle = w0.panelSpec().render && h.findNode(w0.renderPanel({ sessionId: options.routed || "ses_main" }), "button", (n) => n.args[0] && n.args[0].key === "run-" + runId + "-toggle");
+			const toggle = w0.panelSpec().render && w0.renderPanel({ sessionId: options.routed || "ses_main" }).find((n) => n.args[0] && n.args[0].key === "run-" + runId + "-toggle");
 			if (!toggle) throw new Error("no details button for " + runId);
 			toggle.args[0].onPress();
 			return w0.renderPanel({ sessionId: options.routed || "ses_main" });
