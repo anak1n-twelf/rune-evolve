@@ -11,10 +11,14 @@
 
 **[English](README.md)** · **Español**
 
-[Recorrido](#recorrido) · [Instalación](#instalación) · [Instalar con un agente](#instalar-con-un-agente) ·
+[Funciones](#funciones) · [Instalación](#instalación) · [Instalar con un agente](#instalar-con-un-agente) ·
 [Actualizar](#actualizar) · [Repositorio](#estructura-del-repositorio) · [Documentación](#documentación-del-proyecto)
 
 </div>
+
+![Corriges al agente en un chat, Evolve lo revisa en segundo plano y la skill release-notes gana una regla, que se ve con sus diferencias](docs/images/demo.gif)
+
+<p align="center"><sub>Una revisión real en un proyecto de ejemplo, con las esperas aceleradas.</sub></p>
 
 Cuando una sesión arregló un fallo o recibió una corrección tuya, Evolve lee lo que pasó y actualiza las skills de tu carpeta
 de OpenCode. La próxima vez, el agente carga esa skill y empieza desde lo aprendido. La idea sigue la revisión de skills de
@@ -45,6 +49,20 @@ Se abre con **Ctrl+Alt+E**. Arriba, un nivel que crece con cada lección y con c
 alrededor. Debajo, cada lección dice lo que el agente hará distinto y cuántos chats la han abierto. Pulsa una para ver el
 resumen, las diferencias por archivo, **Deshacer** y las ediciones rechazadas, marcadas **Sin aplicar**. Si una revisión
 automática falla, el panel dice por qué y ofrece repetirla.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/panel-light.png">
+    <img src="docs/images/panel-dark.png" width="520" alt="El panel de Evolve: nivel 3, un mapa con ocho skills y la última lección al principio de la lista">
+  </picture>
+</p>
+
+<p align="center"><img src="docs/images/diff.png" width="620" alt="Una lección abierta, con su resumen y la línea añadida a la skill"></p>
+
+La pestaña **Skills** muestra cuántas lecciones tiene cada skill y cuántos chats la han abierto desde entonces. Su candado
+la deja como está.
+
+<p align="center"><img src="docs/images/skills.png" width="620" alt="La pestaña Skills: cada skill con sus lecciones, los chats que la abrieron y un candado"></p>
 
 ### El curador
 
@@ -149,6 +167,7 @@ escribió la 0.x (su bloque de `AGENTS.md` y las skills `evo-*`) se queda donde 
 | `evolve/files.js` | Los scripts de PowerShell y `sh` para copias, deshacer, archivar y el archivo del agente |
 | `evolve/locales/` | Textos en inglés y español |
 | `evolve/test/` | Tests de Node (`node --test "test/*.test.js"` desde `evolve/`) |
+| `docs/images/` | El clip y las capturas de esta página |
 | `.github/` | Flujos de CI, plantillas de issues y plantilla de pull request |
 
 ## Documentación del proyecto

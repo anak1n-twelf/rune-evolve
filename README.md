@@ -16,6 +16,10 @@
 
 </div>
 
+![You correct the agent in a chat, Evolve reviews it in the background, and the release-notes skill gains one rule, shown with its diff](docs/images/demo.gif)
+
+<p align="center"><sub>A real review in a demo project, with the waiting sped up.</sub></p>
+
 When a session fixed a failure or got corrected by you, Evolve reads what happened and updates the skills in your OpenCode
 skills folder. Next time, the agent loads that skill and starts from what it learned. The idea follows
 [Hermes Agent](https://github.com/NousResearch/hermes-agent)'s background skill review.
@@ -45,6 +49,20 @@ review). A toast says which skills improved.
 skills around it. Below, each lesson says what the agent will now do differently and how many chats have opened it. Press
 one for the summary, a diff per file, **Undo**, and any edit that was refused, marked **Not applied**. If an automatic
 review fails, the panel says why and offers to try again.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/panel-light.png">
+    <img src="docs/images/panel-dark.png" width="520" alt="The Evolve panel: level 3, a map of eight skills, and the newest lesson at the top of the list">
+  </picture>
+</p>
+
+<p align="center"><img src="docs/images/diff.png" width="620" alt="An opened lesson, with its summary and the line added to the skill"></p>
+
+The **Skills** tab shows how many lessons each skill holds and how many chats opened it since. Its lock keeps a skill as
+it is.
+
+<p align="center"><img src="docs/images/skills.png" width="620" alt="The Skills tab: each skill with its lessons, the chats that opened it and a lock"></p>
 
 ### The curator
 
@@ -148,6 +166,7 @@ block and `evo-*` skills) stays where it is.
 | `evolve/files.js` | The PowerShell and `sh` scripts for copies, undo, archive and the agent file |
 | `evolve/locales/` | English and Spanish strings |
 | `evolve/test/` | Node tests (`node --test "test/*.test.js"` from `evolve/`) |
+| `docs/images/` | The clip and the screenshots of this page |
 | `.github/` | CI workflows, issue templates and the pull request template |
 
 ## Project docs
